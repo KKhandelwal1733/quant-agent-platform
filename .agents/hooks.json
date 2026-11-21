@@ -1,0 +1,49 @@
+{
+  "hitl-live-gate": {
+    "PreToolUse": [
+      {
+        "matcher": ".*commit_execution_batch.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python scripts/hooks/verify_hitl_token.py"
+          }
+        ]
+      }
+    ]
+  },
+  "paper-risk-bounds": {
+    "PreToolUse": [
+      {
+        "matcher": ".*execute_paper_order.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python scripts/hooks/check_risk_bounds.py"
+          }
+        ]
+      }
+    ]
+  },
+  "sha256-audit-trail": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python scripts/hooks/append_audit_trace.py"
+          }
+        ]
+      }
+    ]
+  },
+  "verification-enforcer": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python scripts/hooks/enforce_tests_before_stop.py"
+      }
+    ]
+  }
+}

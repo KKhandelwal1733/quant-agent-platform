@@ -1,0 +1,7 @@
+{
+  "name": "quant-agent-platform",
+  "description": "Quant Agent Platform: Deterministic trading contracts, risk guardrails, Postgres ledger, and post-close audit routines.",
+  "skills": ".agents/skills",
+  "rules": ".agents/rules",
+  "hooks": ".agents/hooks.json"
+}
