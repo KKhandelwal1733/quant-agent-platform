@@ -34,9 +34,14 @@ def load_env_files() -> None:
     """
     Search for and load `.env.local` and `.env` files into os.environ.
     `.env.local` overrides existing environment variables (e.g. dummy localhost URLs).
+    Preserves test database isolation if PYTEST_CURRENT_TEST is active.
     """
     try:
         from dotenv import load_dotenv
+
+        saved_test_url = os.environ.get("TEST_DATABASE_URL")
+        saved_db_url = os.environ.get("DATABASE_URL")
+        is_test = bool(os.environ.get("PYTEST_CURRENT_TEST"))
 
         search_dirs = [
             Path.cwd(),
@@ -54,6 +59,13 @@ def load_env_files() -> None:
             env_std = d / ".env"
             if env_std.is_file():
                 load_dotenv(dotenv_path=env_std, override=False)
+
+        if is_test:
+            if saved_test_url:
+                os.environ["TEST_DATABASE_URL"] = saved_test_url
+                os.environ["DATABASE_URL"] = saved_test_url
+            elif saved_db_url:
+                os.environ["DATABASE_URL"] = saved_db_url
     except ImportError:
         pass
 
@@ -104,6 +116,11 @@ def normalize_database_url(
         ):
             ssl_required = True
 
+    if "options" in qs:
+        options_vals = qs.pop("options")
+        if options_vals:
+            connect_args.setdefault("server_settings", {})["options"] = options_vals[0]
+
     hostname = (parsed.hostname or "").lower()
     if "supabase.co" in hostname or "supabase.com" in hostname:
         ssl_required = True
@@ -148,7 +165,12 @@ def create_engine(
         return _engine, _session_factory
 
     load_env_files()
-    resolved_url = url or os.environ.get("DATABASE_URL", "")
+    test_db = os.environ.get("TEST_DATABASE_URL")
+    if os.environ.get("PYTEST_CURRENT_TEST") and test_db:
+        resolved_url = url or test_db
+    else:
+        resolved_url = url or test_db or os.environ.get("DATABASE_URL", "")
+
     if not resolved_url:
         raise ValueError(
             "No database URL supplied and DATABASE_URL env var is not set. "
