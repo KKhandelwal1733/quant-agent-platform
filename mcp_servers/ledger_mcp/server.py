@@ -752,6 +752,73 @@ async def record_daily_run_artifacts(
         }
 
 
+# ---------------------------------------------------------------------------
+# Tool Group 6: Exchange Calendar Tools
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+async def upsert_exchange_holidays(holidays: list[dict[str, Any]]) -> dict[str, Any]:
+    """
+    Persist or update exchange trading holidays in the database.
+    Supports user overrides and auto-synced official schedules.
+    """
+    async with get_db_session() as session:
+        count = await repo.upsert_exchange_holidays(session, holidays)
+        return {
+            "status": "UPSERTED",
+            "records_count": count,
+            "message": f"Successfully upserted {count} exchange holiday records.",
+        }
+
+
+@mcp.tool()
+async def get_exchange_holidays(exchange: str = "NSE", year: Optional[int] = None) -> dict[str, Any]:
+    """
+    Query exchange trading holidays from the database.
+    """
+    async with get_db_session() as session:
+        rows = await repo.list_exchange_holidays(session, exchange=exchange, year=year)
+        items = [
+            {
+                "exchange": r.exchange,
+                "holiday_date": r.holiday_date.strftime("%Y-%m-%d") if hasattr(r.holiday_date, "strftime") else str(r.holiday_date),
+                "session_type": r.session_type,
+                "description": r.description,
+                "source_url": r.source_url,
+                "content_sha256": r.content_sha256,
+                "is_user_override": r.is_user_override,
+            }
+            for r in rows
+        ]
+        return {
+            "exchange": exchange.upper(),
+            "year": year,
+            "holidays_count": len(items),
+            "holidays": items,
+        }
+
+
+@mcp.tool()
+async def sync_exchange_holidays(exchange: str = "NSE") -> dict[str, Any]:
+    """
+    Fetch exchange trading holidays from official market data source and persist into database.
+    """
+    from mcp_servers.market_data_mcp.server import sync_exchange_holidays as mkt_sync
+    fetch_res = mkt_sync(exchange=exchange)
+    holidays = fetch_res.get("holidays", [])
+
+    async with get_db_session() as session:
+        count = await repo.upsert_exchange_holidays(session, holidays)
+
+    return {
+        "exchange": exchange.upper(),
+        "synced_count": count,
+        "source_url": fetch_res.get("source_url"),
+        "content_sha256": fetch_res.get("content_sha256"),
+        "status": "SYNCED",
+    }
+
+
 def main():
     """CLI entrypoint for ledger-mcp."""
     mcp.run()

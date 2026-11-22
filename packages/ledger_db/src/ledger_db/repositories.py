@@ -7,10 +7,10 @@ guarantee atomicity.  Read-only helpers run inside the caller's session.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Sequence
 
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, extract, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contracts.models.db_models import (
@@ -19,6 +19,7 @@ from contracts.models.db_models import (
     BatchStatus,
     CashAndTaxState,
     CurrentHolding,
+    ExchangeHoliday,
     GttOrderStatus,
     HitlPendingBatch,
     MissedOpportunityRegister,
@@ -46,6 +47,67 @@ async def get_cash_state(
     )
     result = await session.execute(stmt)
     return result.scalar_one_or_none()
+
+
+async def get_paper_cash_state(
+    session: AsyncSession, portfolio_id: str = "paper_default"
+) -> PaperCashState | None:
+    """Return the ``PaperCashState`` row for *portfolio_id*, or *None*."""
+    stmt = select(PaperCashState).where(
+        PaperCashState.portfolio_id == portfolio_id
+    )
+    result = await session.execute(stmt)
+    return result.scalar_one_or_none()
+
+
+async def upsert_cash_state(
+    session: AsyncSession, data: dict
+) -> CashAndTaxState:
+    """Upsert the ``CashAndTaxState`` row for a portfolio."""
+    pid = data.get("portfolio_id", "default")
+    async with session.begin_nested():
+        row = await get_cash_state(session, pid)
+        now = datetime.now(timezone.utc)
+        if row is None:
+            row = CashAndTaxState(
+                portfolio_id=pid,
+                liquid_cash=float(data.get("liquid_cash", 0.0)),
+                stcg_tax_reserve=float(data.get("stcg_tax_reserve", 0.0)),
+                total_equity=float(data.get("total_equity", data.get("liquid_cash", 0.0))),
+                last_synced_at=now,
+            )
+            session.add(row)
+        else:
+            row.liquid_cash = float(data.get("liquid_cash", row.liquid_cash))
+            row.stcg_tax_reserve = float(data.get("stcg_tax_reserve", row.stcg_tax_reserve))
+            row.total_equity = float(data.get("total_equity", row.total_equity))
+            row.last_synced_at = now
+        await session.flush()
+    return row
+
+
+async def upsert_paper_cash_state(
+    session: AsyncSession, data: dict
+) -> PaperCashState:
+    """Upsert the ``PaperCashState`` row for a paper portfolio."""
+    pid = data.get("portfolio_id", "paper_default")
+    async with session.begin_nested():
+        row = await get_paper_cash_state(session, pid)
+        now = datetime.now(timezone.utc)
+        if row is None:
+            row = PaperCashState(
+                portfolio_id=pid,
+                available_cash=float(data.get("available_cash", 100000.0)),
+                total_paper_equity=float(data.get("total_paper_equity", data.get("available_cash", 100000.0))),
+                last_synced_at=now,
+            )
+            session.add(row)
+        else:
+            row.available_cash = float(data.get("available_cash", row.available_cash))
+            row.total_paper_equity = float(data.get("total_paper_equity", row.total_paper_equity))
+            row.last_synced_at = now
+        await session.flush()
+    return row
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +532,26 @@ async def get_strategy_rules(session: AsyncSession) -> Sequence[StrategyRule]:
     return result.scalars().all()
 
 
+async def upsert_strategy_rule(
+    session: AsyncSession, data: dict
+) -> StrategyRule:
+    """Insert or update a strategy rule."""
+    async with session.begin_nested():
+        stmt = select(StrategyRule).where(
+            StrategyRule.rule_code == data["rule_code"]
+        )
+        row = (await session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            row = StrategyRule(**data)
+            session.add(row)
+        else:
+            for k, v in data.items():
+                if k not in {"id"}:
+                    setattr(row, k, v)
+        await session.flush()
+    return row
+
+
 # ---------------------------------------------------------------------------
 # 15. Audit & quality scoring
 # ---------------------------------------------------------------------------
@@ -567,4 +649,261 @@ async def get_cash_and_tax_state(
         "stcg_tax_reserve": float(row.stcg_tax_reserve),
         "total_equity": float(row.total_equity),
         "last_synced_at": row.last_synced_at,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 18. Exchange Holidays & Trading Calendar
+# ---------------------------------------------------------------------------
+
+
+async def is_market_closed(
+    session: AsyncSession, exchange: str, target_date: date
+) -> tuple[bool, str | None]:
+    """
+    Determine if the market is closed on *target_date*.
+    Returns (is_closed: bool, reason: str | None).
+    Special sessions (e.g. Muhurat) return (False, description) even if falling on weekends.
+    Full closures return (True, description).
+    Weekends (Sat/Sun) automatically return (True, 'Weekend Closure').
+    """
+    stmt = select(ExchangeHoliday).where(
+        ExchangeHoliday.exchange == exchange.upper(),
+        ExchangeHoliday.holiday_date == target_date,
+    )
+    result = await session.execute(stmt)
+    holiday = result.scalar_one_or_none()
+
+    if holiday is not None:
+        session_type = holiday.session_type.value if hasattr(holiday.session_type, "value") else str(holiday.session_type)
+        session_type = session_type.split(".")[-1].upper()
+        if session_type == "SPECIAL_SESSION":
+            return (False, f"Special Trading Session: {holiday.description}")
+        return (True, holiday.description)
+
+    if target_date.weekday() in (5, 6):
+        return (True, "Weekend Closure (Saturday/Sunday)")
+
+    return (False, None)
+
+
+async def upsert_exchange_holidays(
+    session: AsyncSession, records: list[dict]
+) -> int:
+    """
+    Insert or update exchange holidays.
+    If an existing record has is_user_override=True, auto-synced records
+    will not overwrite it unless the new record also specifies is_user_override=True.
+    """
+    count = 0
+    async with session.begin_nested():
+        for r in records:
+            ex = str(r.get("exchange", "NSE")).strip().upper()
+            h_date = r["holiday_date"]
+            if isinstance(h_date, str):
+                h_date = datetime.strptime(h_date, "%Y-%m-%d").date()
+
+            stmt = select(ExchangeHoliday).where(
+                ExchangeHoliday.exchange == ex,
+                ExchangeHoliday.holiday_date == h_date,
+            )
+            existing = (await session.execute(stmt)).scalar_one_or_none()
+
+            is_override = bool(r.get("is_user_override", False))
+            s_val = r.get("session_type", "FULL_CLOSURE")
+            if hasattr(s_val, "value"):
+                session_type = str(s_val.value).upper()
+            elif hasattr(s_val, "name"):
+                session_type = str(s_val.name).upper()
+            else:
+                session_type = str(s_val).split(".")[-1].upper()
+            description = str(r.get("description", "Exchange Holiday"))
+            source_url = r.get("source_url")
+            content_sha256 = r.get("content_sha256")
+            now = datetime.now(timezone.utc)
+
+            if existing is None:
+                new_row = ExchangeHoliday(
+                    exchange=ex,
+                    holiday_date=h_date,
+                    session_type=session_type,
+                    description=description,
+                    source_url=source_url,
+                    content_sha256=content_sha256,
+                    is_user_override=is_override,
+                    updated_at=now,
+                )
+                session.add(new_row)
+                count += 1
+            else:
+                # If existing is user override and incoming is auto-sync, preserve user override
+                if existing.is_user_override and not is_override:
+                    continue
+                existing.session_type = session_type
+                existing.description = description
+                if source_url:
+                    existing.source_url = source_url
+                if content_sha256:
+                    existing.content_sha256 = content_sha256
+                existing.is_user_override = is_override
+                existing.updated_at = now
+                count += 1
+
+        await session.flush()
+    return count
+
+
+async def list_exchange_holidays(
+    session: AsyncSession, exchange: str = "NSE", year: int | None = None
+) -> Sequence[ExchangeHoliday]:
+    """List exchange holidays ordered chronologically, optionally filtered by year."""
+    stmt = select(ExchangeHoliday).where(ExchangeHoliday.exchange == exchange.upper())
+    if year is not None:
+        stmt = stmt.where(extract("year", ExchangeHoliday.holiday_date) == year)
+    stmt = stmt.order_by(ExchangeHoliday.holiday_date.asc())
+    result = await session.execute(stmt)
+    return result.scalars().all()
+
+
+async def count_exchange_holidays(
+    session: AsyncSession, exchange: str = "NSE", year: int | None = None
+) -> int:
+    """Return count of exchange holidays."""
+    stmt = select(func.count(ExchangeHoliday.id)).where(ExchangeHoliday.exchange == exchange.upper())
+    if year is not None:
+        stmt = stmt.where(extract("year", ExchangeHoliday.holiday_date) == year)
+    result = await session.execute(stmt)
+    return int(result.scalar_one() or 0)
+
+
+# ---------------------------------------------------------------------------
+# 19. Onboarding & Day-0 State Ingestion
+# ---------------------------------------------------------------------------
+
+
+async def get_portfolio_onboarding_status(session: AsyncSession) -> dict:
+    """
+    Check whether the platform has completed onboarding.
+    Returns onboarding_complete: bool and relevant counts.
+    """
+    cash_row = await get_cash_state(session, "default")
+    paper_cash_row = await get_paper_cash_state(session, "paper_default")
+    holdings = await get_holdings(session)
+
+    has_cash = cash_row is not None and float(cash_row.liquid_cash) > 0
+    has_holdings = len(holdings) > 0
+    has_paper_cash = paper_cash_row is not None
+
+    is_complete = bool(has_cash or has_holdings or has_paper_cash)
+    status = "INITIALIZED" if is_complete else "ONBOARDING_REQUIRED"
+
+    return {
+        "onboarding_complete": is_complete,
+        "status": status,
+        "holdings_count": len(holdings),
+        "liquid_cash": float(cash_row.liquid_cash) if cash_row else 0.0,
+        "paper_cash": float(paper_cash_row.available_cash) if paper_cash_row else 0.0,
+    }
+
+
+async def atomic_import_onboarding(
+    session: AsyncSession, data: dict
+) -> dict:
+    """
+    Atomically import and initialize a complete user-defined Day-0 portfolio.
+    Persists holdings, GTTs, live cash, paper cash, watchlist, and strategy rules.
+    """
+    holdings_imported = 0
+    gtts_imported = 0
+    watchlist_imported = 0
+    rules_imported = 0
+
+    async with session.begin_nested():
+        # 1. Live Holdings
+        for h in data.get("holdings", []):
+            sym = str(h.get("symbol", "")).strip().upper()
+            if not sym:
+                continue
+            await upsert_holding(session, {
+                "symbol": sym,
+                "quantity": int(h.get("quantity", 0)),
+                "average_price": float(h.get("average_price", 0.0)),
+                "current_price": float(h.get("current_price", h.get("average_price", 0.0))),
+                "hard_stop_price": float(h.get("hard_stop_price", 0.0)),
+                "sector": str(h.get("sector", "GENERAL")),
+                "target_price": float(h["target_price"]) if h.get("target_price") else None,
+            })
+            holdings_imported += 1
+
+        # 2. GTT Orders
+        for g in data.get("gtts", []):
+            order_id = str(g.get("order_id", f"GTT-{g.get('symbol', 'GEN')}-01"))
+            await upsert_gtt(session, {
+                "order_id": order_id,
+                "symbol": str(g.get("symbol", "")).strip().upper(),
+                "trigger_price": float(g.get("trigger_price", 0.0)),
+                "limit_price": float(g.get("limit_price", g.get("trigger_price", 0.0))),
+                "quantity": int(g.get("quantity", 1)),
+                "order_type": str(g.get("order_type", g.get("side", "SELL"))).upper(),
+                "status": str(g.get("status", "ACTIVE")).upper(),
+                "notes": g.get("notes", "User imported GTT"),
+            })
+            gtts_imported += 1
+
+        # 3. Cash & Tax State
+        cash_info = data.get("cash", {})
+        liquid_cash = float(cash_info.get("liquid_cash", 0.0))
+        stcg_tax_reserve = float(cash_info.get("stcg_tax_reserve", 0.0))
+        total_equity = float(cash_info.get("total_equity", liquid_cash))
+        await upsert_cash_state(session, {
+            "portfolio_id": "default",
+            "liquid_cash": liquid_cash,
+            "stcg_tax_reserve": stcg_tax_reserve,
+            "total_equity": total_equity,
+        })
+
+        # 4. Paper Cash State
+        paper_info = data.get("paper_cash", {})
+        paper_cash_val = float(paper_info.get("available_cash", data.get("starting_paper_capital", 100000.0)))
+        await upsert_paper_cash_state(session, {
+            "portfolio_id": "paper_default",
+            "available_cash": paper_cash_val,
+            "total_paper_equity": paper_cash_val,
+        })
+
+        # 5. Watchlist
+        for sym in data.get("watchlist", []):
+            clean_sym = str(sym).strip().upper()
+            if clean_sym:
+                await add_to_watchlist(session, {
+                    "symbol": clean_sym,
+                    "sector": "GENERAL",
+                    "is_active": True,
+                })
+                watchlist_imported += 1
+
+        # 6. Strategy Rules
+        for r in data.get("strategy_rules", data.get("rules", [])):
+            code = str(r.get("rule_code", "v1.0"))
+            await upsert_strategy_rule(session, {
+                "rule_code": code,
+                "version": str(r.get("version", code)),
+                "rule_name": str(r.get("rule_name", "Strategy Rule")),
+                "rule_description": str(r.get("rule_description", "")),
+                "parameters": r.get("parameters", {}),
+                "is_active": bool(r.get("is_active", True)),
+            })
+            rules_imported += 1
+
+        await session.flush()
+
+    return {
+        "status": "INITIALIZED",
+        "onboarding_complete": True,
+        "holdings_imported": holdings_imported,
+        "gtts_imported": gtts_imported,
+        "watchlist_imported": watchlist_imported,
+        "rules_imported": rules_imported,
+        "liquid_cash": liquid_cash,
+        "paper_cash": paper_cash_val,
     }

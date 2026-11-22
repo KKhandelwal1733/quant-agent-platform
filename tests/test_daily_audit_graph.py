@@ -39,10 +39,6 @@ from langgraph.types import Command
 from agents.daily_audit_graph import (
     DailyAuditState,
     MANDATORY_FOOTER,
-    NSE_HOLIDAYS_2026,
-    DEFAULT_LIVE_HOLDINGS,
-    DEFAULT_ACTIVE_GTTS,
-    DEFAULT_WATCHLIST,
     DEFAULT_STRATEGY_RULES,
     build_daily_audit_graph,
     compile_daily_audit_graph,
@@ -56,6 +52,11 @@ from agents.daily_audit_graph import (
     paper_executor_node,
     live_ticket_agent_node,
     self_audit_node,
+)
+from tests.fixtures.sample_portfolio import (
+    SAMPLE_LIVE_HOLDINGS as DEFAULT_LIVE_HOLDINGS,
+    SAMPLE_ACTIVE_GTTS as DEFAULT_ACTIVE_GTTS,
+    SAMPLE_WATCHLIST as DEFAULT_WATCHLIST,
 )
 from agents.skill_loader import (
     load_scanner_skills,
@@ -618,3 +619,27 @@ async def test_idempotency_on_rerun_and_deterministic_math(
     assert res2["daily_pnl"] == res1["daily_pnl"]
     assert res2["session_status"] == res1["session_status"]
     assert res2["audit_report_markdown"].strip().endswith(MANDATORY_FOOTER)
+
+
+@pytest.mark.asyncio
+async def test_daily_audit_graph_awaiting_user_onboarding(
+    memory_checkpointer: MemorySaver,
+):
+    """
+    Test Day-0 fresh database state:
+    When no holdings and no cash are initialized, reconciler skips execution
+    with session_status = 'AWAITING_USER_ONBOARDING' and renders executive report
+    pointing user to onboarding wizard.
+    """
+    app = compile_daily_audit_graph(checkpointer=memory_checkpointer)
+    empty_state = {
+        "run_date": "2026-11-20",
+        "run_id": "RUN-EMPTY-01",
+        "live_holdings": None,
+        "cash_state": None,
+    }
+    result = await app.ainvoke(empty_state, config={"configurable": {"thread_id": "empty_onboarding_thread"}})
+    assert result["session_status"] == "AWAITING_USER_ONBOARDING"
+    assert result["live_holdings"] == []
+    assert "Awaiting User Onboarding" in result["audit_report_markdown"]
+    assert result["audit_report_markdown"].strip().endswith(MANDATORY_FOOTER)

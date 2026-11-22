@@ -106,7 +106,7 @@ def parse_ledger_intake(message: str, holding_quantity_map: Optional[Dict[str, i
         actions.append({"action": "CANCEL_GTT", "symbol": cancel_match.group(1).upper()})
 
     if not actions:
-        symbol_match = re.search(r"\b(SBIN|ADANIENT|KFINTECH|SILVERBEES|NSDL|EVINDIA|GOLDBEES|ITC|INFY|ONGC|NTPC|RELIANCE|MARICO|HCLTECH|BEL|HINDALCO|TATACONSUM|[A-Z][A-Z0-9.-]{1,15})\b", text.upper())
+        symbol_match = re.search(r"\b([A-Z][A-Z0-9.-]{1,15})\b", text.upper())
         if symbol_match:
             clarification.append(f"What quantity and execution price should I use for {symbol_match.group(1)}?")
         else:

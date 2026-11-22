@@ -26,7 +26,7 @@ from contracts.models.db_models import (
 )
 
 
-def test_all_seventeen_tables_present_in_metadata():
+def test_all_eighteen_tables_present_in_metadata():
     expected_tables = {
         "current_holdings",
         "watchlist_symbols",
@@ -45,11 +45,12 @@ def test_all_seventeen_tables_present_in_metadata():
         "hitl_pending_batches",
         "audit_runs",
         "tool_audit_logs",
+        "exchange_holidays",
     }
 
     metadata_tables = set(Base.metadata.tables.keys())
     assert expected_tables.issubset(metadata_tables), f"Missing tables: {expected_tables - metadata_tables}"
-    assert len(expected_tables) == 17
+    assert len(expected_tables) == 18
 
 
 def test_current_holdings_columns():
@@ -102,11 +103,12 @@ def test_strategy_rules_versioning():
 
 
 def test_sqlite_schema_compilation_and_table_creation():
-    """Verify all 17 tables can compile and create cleanly in an in-memory SQLite engine."""
+    """Verify all 18 tables can compile and create cleanly in an in-memory SQLite engine."""
     # SQLite doesn't natively support postgresql.JSONB, so we create with JSON-mapped dialect
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
 
     inspector = inspect(engine)
     created_tables = set(inspector.get_table_names())
-    assert len(created_tables) == 17
+    assert len(created_tables) == 18
+    assert "exchange_holidays" in created_tables

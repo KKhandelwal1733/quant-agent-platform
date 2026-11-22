@@ -117,6 +117,9 @@ def normalize_database_url(
         connect_args["prepared_statement_cache_size"] = 0
         pool_class = NullPool
 
+    if "timeout" not in connect_args:
+        connect_args["timeout"] = 15
+
     new_query = urlencode(qs, doseq=True)
     clean_url = urlunparse(parsed._replace(query=new_query))
 

@@ -19,6 +19,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -357,3 +358,27 @@ class ToolAuditLog(Base):
     result_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+# --- 18. Exchange Holidays ---
+class ExchangeHoliday(Base):
+    """
+    Exchange calendar closures and special trading sessions.
+    Auto-synced from official exchange APIs and editable via user overrides.
+    """
+    __tablename__ = "exchange_holidays"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    exchange: Mapped[str] = mapped_column(String(20), default="NSE", nullable=False, index=True)
+    holiday_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    session_type: Mapped[str] = mapped_column(String(32), default="FULL_CLOSURE", nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    content_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_user_override: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        UniqueConstraint("exchange", "holiday_date", name="uq_exchange_holiday_date"),
+        Index("ix_exchange_holidays_lookup", "exchange", "holiday_date"),
+    )

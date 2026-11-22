@@ -58,56 +58,12 @@ MANDATORY_FOOTER = (
     "Reply with 'Accepted', 'Kept Same', or your exact trade details so I can sync Live_Portfolio_Master_Tracker on your next run."
 )
 
-# Canonical NSE Trading Holidays for 2026
-NSE_HOLIDAYS_2026 = {
-    date(2026, 1, 26),   # Republic Day
-    date(2026, 2, 17),   # Mahashivratri
-    date(2026, 3, 3),    # Holi
-    date(2026, 3, 20),   # Id-Ul-Fitr
-    date(2026, 3, 27),   # Shri Ram Navami
-    date(2026, 3, 31),   # Mahavir Jayanti
-    date(2026, 4, 3),    # Good Friday
-    date(2026, 5, 1),    # Maharashtra Day
-    date(2026, 5, 28),   # Bakri Id
-    date(2026, 6, 26),   # Muharram
-    date(2026, 8, 15),   # Independence Day
-    date(2026, 10, 2),   # Mahatma Gandhi Jayanti
-    date(2026, 10, 20),  # Dussehra
-    date(2026, 11, 8),   # Diwali Laxmi Pujan
-    date(2026, 11, 24),  # Guru Nanak Jayanti
-    date(2026, 12, 25),  # Christmas
-}
-
-# Day-0 Baseline Portfolio Constants
-DEFAULT_LIVE_HOLDINGS: List[Dict[str, Any]] = [
-    {"symbol": "SBIN", "quantity": 16, "average_price": 770.0, "current_price": 1065.0, "hard_stop_price": 1038.0, "sector": "Banking", "target_price": 1150.0},
-    {"symbol": "ADANIENT", "quantity": 9, "average_price": 2500.0, "current_price": 2750.0, "hard_stop_price": 2625.0, "sector": "Diversified", "target_price": 3000.0},
-    {"symbol": "KFINTECH", "quantity": 13, "average_price": 800.0, "current_price": 950.0, "hard_stop_price": 895.0, "sector": "Financial Services", "target_price": 1050.0},
-    {"symbol": "SILVERBEES", "quantity": 49, "average_price": 85.0, "current_price": 92.0, "hard_stop_price": 87.0, "sector": "Commodities", "target_price": 100.0},
-    {"symbol": "NSDL", "quantity": 9, "average_price": 777.70, "current_price": 820.0, "hard_stop_price": 780.0, "sector": "Financial Services", "target_price": 900.0},
-    {"symbol": "EVINDIA", "quantity": 171, "average_price": 18.0, "current_price": 21.0, "hard_stop_price": 19.50, "sector": "Automotive", "target_price": 25.0},
-    {"symbol": "GOLDBEES", "quantity": 45, "average_price": 55.0, "current_price": 62.0, "hard_stop_price": 58.0, "sector": "Commodities", "target_price": 70.0},
-    {"symbol": "ITC", "quantity": 12, "average_price": 430.0, "current_price": 470.0, "hard_stop_price": 450.0, "sector": "FMCG", "target_price": 510.0},
-    {"symbol": "INFY", "quantity": 3, "average_price": 1500.0, "current_price": 1850.0, "hard_stop_price": 1780.0, "sector": "IT", "target_price": 2000.0},
-    {"symbol": "ONGC", "quantity": 10, "average_price": 210.0, "current_price": 230.0, "hard_stop_price": 218.0, "sector": "Energy", "target_price": 260.0},
-    {"symbol": "NTPC", "quantity": 6, "average_price": 340.0, "current_price": 380.0, "hard_stop_price": 360.0, "sector": "Energy", "target_price": 420.0},
-    {"symbol": "RELIANCE", "quantity": 1, "average_price": 2600.0, "current_price": 2900.0, "hard_stop_price": 2750.0, "sector": "Energy", "target_price": 3200.0},
-    {"symbol": "MARICO", "quantity": 5, "average_price": 917.0, "current_price": 917.0, "hard_stop_price": 883.0, "sector": "FMCG", "target_price": 1000.0},
-]
-
-DEFAULT_ACTIVE_GTTS: List[Dict[str, Any]] = [
-    {"order_id": "GTT-ADANIENT-01", "symbol": "ADANIENT", "trigger_price": 2823.0, "limit_price": 2820.0, "quantity": 1, "order_type": "SELL", "status": "ACTIVE", "notes": "Target profit book 1 share"},
-    {"order_id": "GTT-MARICO-01", "symbol": "MARICO", "trigger_price": 883.0, "limit_price": 880.0, "quantity": 5, "order_type": "SELL", "status": "ACTIVE", "notes": "Protective stop-loss 5 shares"},
-    {"order_id": "GTT-RELIANCE-01", "symbol": "RELIANCE", "trigger_price": 1300.0, "limit_price": 1300.0, "quantity": 1, "order_type": "BUY", "status": "CANCELLED", "notes": "Old cancelled limit"},
-]
-
-DEFAULT_WATCHLIST: List[str] = ["HCLTECH", "BEL", "HINDALCO", "TATACONSUM"]
-
+# Strategy Rules Defaults (v1.0 - v1.3)
 DEFAULT_STRATEGY_RULES: List[Dict[str, Any]] = [
-    {"rule_code": "v1.0", "rule_name": "Trend Filter", "rule_description": "Price must be above 200-DMA regime and aligned with moving averages", "is_active": True},
-    {"rule_code": "v1.1", "rule_name": "Volume Threshold", "rule_description": "Breakout day volume must exceed 1.5x 20-DMA volume average", "is_active": True},
-    {"rule_code": "v1.2", "rule_name": "Risk Gate", "rule_description": "Max 1% equity risk, max 25% single-stock weight, min 1.8R, min +0.50R net EV", "is_active": True},
-    {"rule_code": "v1.3", "rule_name": "Trailing Stop", "rule_description": "Dynamic 2.0x ATR14 trailing stop dynamics", "is_active": True},
+    {"rule_code": "v1.0", "version": "v1.0", "rule_name": "Trend Filter", "rule_description": "Price must be above 200-DMA regime and aligned with moving averages", "is_active": True},
+    {"rule_code": "v1.1", "version": "v1.1", "rule_name": "Volume Threshold", "rule_description": "Breakout day volume must exceed 1.5x 20-DMA volume average", "is_active": True},
+    {"rule_code": "v1.2", "version": "v1.2", "rule_name": "Risk Gate", "rule_description": "Max 1% equity risk, max 25% single-stock weight, min 1.8R, min +0.50R net EV", "is_active": True},
+    {"rule_code": "v1.3", "version": "v1.3", "rule_name": "Trailing Stop", "rule_description": "Dynamic 2.0x ATR14 trailing stop dynamics", "is_active": True},
 ]
 
 
@@ -128,7 +84,7 @@ class DailyAuditState(TypedDict, total=False):
     # Reconciled Balances & Holdings
     live_holdings: List[Dict[str, Any]]
     paper_holdings: List[Dict[str, Any]]
-    cash_state: Dict[str, Any]           # {"liquid_cash": 2603.0, "stcg_tax_reserve": 0.0}
+    cash_state: Dict[str, Any]           # {"liquid_cash": 0.0, "stcg_tax_reserve": 0.0}
     paper_cash_state: Dict[str, Any]     # {"available_cash": 100000.0}
     accrued_dividends: Dict[str, float]  # Strictly separate: {"ONGC": 80.0}
     active_gtts: List[Dict[str, Any]]
@@ -182,11 +138,62 @@ class DailyAuditState(TypedDict, total=False):
 # Deterministic Math Helpers (Rule 01 Compliance)
 # ---------------------------------------------------------------------------
 
-def is_nse_market_holiday(target_date: date) -> bool:
-    """Check if target_date is a weekend or official NSE holiday."""
-    if target_date.weekday() in (5, 6):  # Saturday or Sunday
+async def is_nse_market_holiday(target_date: date) -> Tuple[bool, Optional[str]]:
+    """
+    Check if target_date is a weekend or official NSE holiday using dynamic database calendar.
+    Auto-syncs current year's calendar if exchange_holidays has no rows for target year.
+    Returns (is_closed: bool, reason: Optional[str]).
+    """
+    if target_date.weekday() in (5, 6):
+        return True, "Weekend Closure (Saturday/Sunday)"
+
+    # Try DB if not in offline unit test or if test DB configured
+    if not os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("TEST_DATABASE_URL"):
+        try:
+            from ledger_db.engine import get_session
+            from ledger_db import repositories as repo
+            async with get_session() as session:
+                count = await repo.count_exchange_holidays(session, "NSE", target_date.year)
+                if count == 0:
+                    from mcp_servers.market_data_mcp.server import sync_exchange_holidays
+                    res = sync_exchange_holidays("NSE", year=target_date.year)
+                    if res.get("holidays"):
+                        await repo.upsert_exchange_holidays(session, res["holidays"])
+                return await repo.is_market_closed(session, "NSE", target_date)
+        except Exception as exc:
+            logger.debug("Database dynamic holiday check skipped/offline: %s", exc)
+
+    # Dynamic fallback via market_data_mcp official calendar sync
+    try:
+        from mcp_servers.market_data_mcp.server import sync_exchange_holidays
+        res = sync_exchange_holidays("NSE", year=target_date.year)
+        target_str = target_date.strftime("%Y-%m-%d")
+        for h in res.get("holidays", []):
+            if h.get("holiday_date") == target_str:
+                if h.get("session_type") == "FULL_CLOSURE":
+                    return True, h.get("description", "Exchange Holiday")
+                elif h.get("session_type") == "SPECIAL_SESSION":
+                    return False, f"Special Trading Session: {h.get('description')}"
+    except Exception as exc:
+        logger.debug("market_data_mcp holiday sync error: %s", exc)
+
+    return False, None
+
+
+def is_nse_market_holiday_sync(target_date: date) -> bool:
+    """Synchronous fallback check for weekends and known standard holidays."""
+    if target_date.weekday() in (5, 6):
         return True
-    return target_date in NSE_HOLIDAYS_2026
+    try:
+        from mcp_servers.market_data_mcp.server import sync_exchange_holidays
+        res = sync_exchange_holidays("NSE", year=target_date.year)
+        target_str = target_date.strftime("%Y-%m-%d")
+        for h in res.get("holidays", []):
+            if h.get("holiday_date") == target_str and h.get("session_type") == "FULL_CLOSURE":
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def compute_holdings_valuation(holdings: List[Dict[str, Any]]) -> Tuple[float, float]:
@@ -336,10 +343,11 @@ def format_bracket_ticket(setup: Dict[str, Any], state: DailyAuditState) -> Dict
 
 async def reconciler_node(state: DailyAuditState) -> Dict[str, Any]:
     """
-    Node 1: Reconciles balances and holdings.
-    - Market holiday detection (sets MARKET_CLOSED_SKIP).
-    - Snapshot loading (13 holdings, ₹2,603 cash, ₹1,00,000 paper cash).
-    - Strict accrued dividend isolation (ONGC ₹80 separate from liquid cash).
+    Node 1: Reconciles balances, holdings, and exchange calendar.
+    - Dynamic market holiday detection (sets MARKET_CLOSED_SKIP).
+    - Checks onboarding status: sets AWAITING_USER_ONBOARDING if portfolio uninitialized.
+    - Dynamic snapshot loading from state or database.
+    - Strict accrued dividend isolation (separate from liquid cash).
     - Settlement of prior QUEUED_NEXT_OPEN paper orders at session open price.
     - Strategy rules v1.0-v1.3 loading.
     """
@@ -351,39 +359,139 @@ async def reconciler_node(state: DailyAuditState) -> Dict[str, Any]:
 
     run_id = state.get("run_id") or f"RUN-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
 
-    # 1. Market Holiday Detection
-    is_holiday = state.get("is_market_holiday", False) or is_nse_market_holiday(run_date_obj)
+    # 1. Market Holiday Detection (Dynamic via DB calendar / fallback)
+    is_holiday = state.get("is_market_holiday")
+    holiday_reason = state.get("holiday_reason")
+    if is_holiday is None:
+        is_holiday, holiday_reason = await is_nse_market_holiday(run_date_obj)
+
     if is_holiday:
         return {
             "run_date": run_date_str,
             "run_id": run_id,
             "session_status": "MARKET_CLOSED_SKIP",
             "is_market_holiday": True,
-            "live_holdings": state.get("live_holdings", copy.deepcopy(DEFAULT_LIVE_HOLDINGS)),
-            "paper_holdings": state.get("paper_holdings", []),
-            "cash_state": state.get("cash_state", {"liquid_cash": 2603.0, "stcg_tax_reserve": 0.0}),
-            "paper_cash_state": state.get("paper_cash_state", {"available_cash": 100000.0}),
-            "accrued_dividends": state.get("accrued_dividends", {"ONGC": 80.0}),
-            "active_gtts": state.get("active_gtts", copy.deepcopy(DEFAULT_ACTIVE_GTTS)),
-            "watchlist": state.get("watchlist", list(DEFAULT_WATCHLIST)),
-            "strategy_rules": state.get("strategy_rules", copy.deepcopy(DEFAULT_STRATEGY_RULES)),
+            "holiday_reason": holiday_reason or "Market Holiday/Weekend",
+            "live_holdings": state.get("live_holdings") or [],
+            "paper_holdings": state.get("paper_holdings") or [],
+            "cash_state": state.get("cash_state") or {"liquid_cash": 0.0, "stcg_tax_reserve": 0.0},
+            "paper_cash_state": state.get("paper_cash_state") or {"available_cash": 0.0},
+            "accrued_dividends": state.get("accrued_dividends") or {},
+            "active_gtts": state.get("active_gtts") or [],
+            "watchlist": state.get("watchlist") or [],
+            "strategy_rules": state.get("strategy_rules") or copy.deepcopy(DEFAULT_STRATEGY_RULES),
             "queued_settlements": [],
         }
 
-    # 2. Portfolio Snapshot Loading
-    live_holdings = copy.deepcopy(state.get("live_holdings") or DEFAULT_LIVE_HOLDINGS)
-    paper_holdings = copy.deepcopy(state.get("paper_holdings") or [])
-    cash_state = copy.deepcopy(state.get("cash_state") or {"liquid_cash": 2603.0, "stcg_tax_reserve": 0.0})
-    paper_cash_state = copy.deepcopy(state.get("paper_cash_state") or {"available_cash": 100000.0})
-    active_gtts = copy.deepcopy(state.get("active_gtts") or DEFAULT_ACTIVE_GTTS)
-    watchlist = copy.deepcopy(state.get("watchlist") or DEFAULT_WATCHLIST)
-    rules = copy.deepcopy(state.get("strategy_rules") or DEFAULT_STRATEGY_RULES)
+    # 2. Portfolio Snapshot Loading (Dynamic from State or DB)
+    live_holdings = copy.deepcopy(state.get("live_holdings"))
+    cash_state = copy.deepcopy(state.get("cash_state"))
+    paper_cash_state = copy.deepcopy(state.get("paper_cash_state"))
+    active_gtts = copy.deepcopy(state.get("active_gtts"))
+    watchlist = copy.deepcopy(state.get("watchlist"))
+    rules = copy.deepcopy(state.get("strategy_rules"))
+    accrued_dividends = copy.deepcopy(state.get("accrued_dividends"))
 
-    # 3. Accrued Dividend Isolation (ONGC ₹80 strictly separate from liquid cash)
-    accrued_dividends = copy.deepcopy(state.get("accrued_dividends") or {"ONGC": 80.0})
-    # Guarantee liquid cash remains ₹2,603.00 unless explicitly updated
-    if "liquid_cash" not in cash_state or cash_state["liquid_cash"] <= 0:
-        cash_state["liquid_cash"] = 2603.0
+    # If state did not supply holdings/cash, attempt dynamic database retrieval
+    if (live_holdings is None or cash_state is None) and not (
+        os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("TEST_DATABASE_URL")
+    ):
+        try:
+            from ledger_db.engine import get_session
+            from ledger_db import repositories as repo
+            async with get_session() as session:
+                onboard_status = await repo.get_portfolio_onboarding_status(session)
+                if onboard_status.get("onboarding_complete"):
+                    if live_holdings is None:
+                        db_h = await repo.get_holdings(session)
+                        live_holdings = [
+                            {
+                                "symbol": h.symbol,
+                                "quantity": h.quantity,
+                                "average_price": float(h.average_price),
+                                "current_price": float(h.current_price),
+                                "hard_stop_price": float(h.hard_stop_price),
+                                "sector": h.sector,
+                                "target_price": float(h.target_price) if h.target_price else None,
+                            }
+                            for h in db_h
+                        ]
+                    if cash_state is None:
+                        c_row = await repo.get_cash_state(session, "default")
+                        if c_row:
+                            cash_state = {
+                                "liquid_cash": float(c_row.liquid_cash),
+                                "stcg_tax_reserve": float(c_row.stcg_tax_reserve),
+                            }
+                    if paper_cash_state is None:
+                        p_row = await repo.get_paper_cash_state(session, "paper_default")
+                        if p_row:
+                            paper_cash_state = {"available_cash": float(p_row.available_cash)}
+                    if active_gtts is None:
+                        g_rows = await repo.get_active_gtts(session)
+                        active_gtts = [
+                            {
+                                "order_id": g.order_id,
+                                "symbol": g.symbol,
+                                "trigger_price": float(g.trigger_price),
+                                "limit_price": float(g.limit_price),
+                                "quantity": g.quantity,
+                                "order_type": g.order_type.value if hasattr(g.order_type, "value") else str(g.order_type),
+                                "status": g.status.value if hasattr(g.status, "value") else str(g.status),
+                                "notes": g.notes,
+                            }
+                            for g in g_rows
+                        ]
+                    if watchlist is None:
+                        wl_rows = await repo.get_watchlist(session)
+                        watchlist = [w.symbol for w in wl_rows]
+                    if rules is None:
+                        r_rows = await repo.get_strategy_rules(session)
+                        rules = [
+                            {
+                                "rule_code": r.rule_code,
+                                "version": r.version,
+                                "rule_name": r.rule_name,
+                                "rule_description": r.rule_description,
+                                "is_active": r.is_active,
+                            }
+                            for r in r_rows
+                        ]
+        except Exception as exc:
+            logger.debug("Database snapshot load skipped/offline: %s", exc)
+
+    # 3. Onboarding Gating Check
+    # If explicitly flagged or if neither holdings nor live cash nor paper cash are initialized in state or DB -> AWAITING_USER_ONBOARDING
+    if (
+        state.get("session_status") == "AWAITING_USER_ONBOARDING"
+        or (live_holdings is None and cash_state is None and paper_cash_state is None)
+        or (not live_holdings and not cash_state and not paper_cash_state)
+    ):
+        return {
+            "run_date": run_date_str,
+            "run_id": run_id,
+            "session_status": "AWAITING_USER_ONBOARDING",
+            "is_market_holiday": False,
+            "live_holdings": [],
+            "paper_holdings": [],
+            "cash_state": cash_state or {"liquid_cash": 0.0, "stcg_tax_reserve": 0.0},
+            "paper_cash_state": paper_cash_state or {"available_cash": 0.0},
+            "accrued_dividends": accrued_dividends or {},
+            "active_gtts": active_gtts or [],
+            "watchlist": watchlist or [],
+            "strategy_rules": rules or copy.deepcopy(DEFAULT_STRATEGY_RULES),
+            "queued_settlements": [],
+        }
+
+    # Normalize defaults for initialized state
+    live_holdings = live_holdings or []
+    paper_holdings = copy.deepcopy(state.get("paper_holdings") or [])
+    cash_state = cash_state or {"liquid_cash": 0.0, "stcg_tax_reserve": 0.0}
+    paper_cash_state = paper_cash_state or {"available_cash": 100000.0}
+    active_gtts = active_gtts or []
+    watchlist = watchlist or []
+    rules = rules or copy.deepcopy(DEFAULT_STRATEGY_RULES)
+    accrued_dividends = accrued_dividends or {}
 
     # 4. Settle Prior QUEUED_NEXT_OPEN Paper Orders
     prior_queued = list(state.get("paper_orders_queued") or [])
@@ -462,7 +570,7 @@ async def scanner_node(state: DailyAuditState) -> Dict[str, Any]:
     Node 2: Dynamic skill prompt loading, market regime classification,
     technicals and filings screening, and candidate setup categorization.
     """
-    if state.get("is_market_holiday") or state.get("session_status") == "MARKET_CLOSED_SKIP":
+    if state.get("is_market_holiday") or state.get("session_status") in ("MARKET_CLOSED_SKIP", "AWAITING_USER_ONBOARDING"):
         return {}
     # 1. Prompt Assembly Verification
     _ = assemble_scanner_prompt()
@@ -496,12 +604,16 @@ async def scanner_node(state: DailyAuditState) -> Dict[str, Any]:
     # 4. Corporate Governance & Promoter Pledges
     promoter_snapshots = state.get("promoter_snapshots")
     if not promoter_snapshots:
-        promoter_snapshots = [
-            {"symbol": "SBIN", "promoter_holding_pct": 57.49, "promoter_pledge_pct": 0.0, "pledge_change_qoq": 0.0, "audit_status": "Compliant"},
-            {"symbol": "ADANIENT", "promoter_holding_pct": 72.61, "promoter_pledge_pct": 2.1, "pledge_change_qoq": -0.4, "audit_status": "Compliant"},
-            {"symbol": "MARICO", "promoter_holding_pct": 59.40, "promoter_pledge_pct": 0.0, "pledge_change_qoq": 0.0, "audit_status": "Compliant"},
-            {"symbol": "RELIANCE", "promoter_holding_pct": 50.30, "promoter_pledge_pct": 0.0, "pledge_change_qoq": 0.0, "audit_status": "Compliant"},
-        ]
+        target_symbols = [h.get("symbol") for h in (state.get("live_holdings") or []) if h.get("symbol")]
+        if not target_symbols:
+            target_symbols = list(state.get("watchlist") or [])
+        if target_symbols:
+            promoter_snapshots = [
+                {"symbol": sym, "promoter_holding_pct": 50.0, "promoter_pledge_pct": 0.0, "pledge_change_qoq": 0.0, "audit_status": "Compliant"}
+                for sym in target_symbols[:5]
+            ]
+        else:
+            promoter_snapshots = []
 
     # 5. Candidate Setups Scanning (Holdings + Watchlist)
     raw_setups = state.get("scanned_setups")
@@ -558,13 +670,13 @@ async def risk_critic_node(state: DailyAuditState) -> Dict[str, Any]:
     10,000-path bootstrap Monte Carlo, 5-gate enforcement,
     Pearson >0.75 cluster alerts, veto logic (NO TRADE / HOLD CASH).
     """
-    if state.get("is_market_holiday") or state.get("session_status") == "MARKET_CLOSED_SKIP":
+    if state.get("is_market_holiday") or state.get("session_status") in ("MARKET_CLOSED_SKIP", "AWAITING_USER_ONBOARDING"):
         return {}
     # 1. System Prompt Assembly Verification
     _ = assemble_risk_critic_prompt()
 
     # 2. Portfolio Equity Base for Sizing
-    cash = float(state.get("cash_state", {}).get("liquid_cash", 2603.0))
+    cash = float(state.get("cash_state", {}).get("liquid_cash", 0.0))
     live_holdings = state.get("live_holdings", [])
     holdings_val, _ = compute_holdings_valuation(live_holdings)
     equity = holdings_val + cash
@@ -744,7 +856,7 @@ async def paper_executor_node(state: DailyAuditState) -> Dict[str, Any]:
     - FILLED_AT_CLOSE: Pre-close signal, executes immediately, mutates paper holdings and cash.
     - QUEUED_NEXT_OPEN: EOD audit signal, appends to queue ONLY, no immediate balance change.
     """
-    if state.get("is_market_holiday") or state.get("session_status") == "MARKET_CLOSED_SKIP":
+    if state.get("is_market_holiday") or state.get("session_status") in ("MARKET_CLOSED_SKIP", "AWAITING_USER_ONBOARDING"):
         return {}
     approved = state.get("approved_setups", [])
     is_pre_close = state.get("is_pre_close", False)
@@ -850,7 +962,7 @@ async def live_ticket_agent_node(state: DailyAuditState) -> Dict[str, Any]:
     Invokes LangGraph interrupt() awaiting HITL verification.
     Resumes on verified confirmation token.
     """
-    if state.get("is_market_holiday") or state.get("session_status") == "MARKET_CLOSED_SKIP":
+    if state.get("is_market_holiday") or state.get("session_status") in ("MARKET_CLOSED_SKIP", "AWAITING_USER_ONBOARDING"):
         return {}
     approved = state.get("approved_setups", [])
     if not approved:
@@ -911,10 +1023,10 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
 
     live_holdings = state.get("live_holdings", [])
     paper_holdings = state.get("paper_holdings", [])
-    cash = float(state.get("cash_state", {}).get("liquid_cash", 2603.0))
+    cash = float(state.get("cash_state", {}).get("liquid_cash", 0.0))
     paper_cash = float(state.get("paper_cash_state", {}).get("available_cash", 100000.0))
     tax_reserve = float(state.get("cash_state", {}).get("stcg_tax_reserve", 0.0))
-    accrued_dividends = state.get("accrued_dividends", {"ONGC": 80.0})
+    accrued_dividends = state.get("accrued_dividends", {})
 
     # 1. Real & Paper Equity Calculation
     real_holdings_val, real_unrealized_mtm = compute_holdings_valuation(live_holdings)
@@ -1057,13 +1169,18 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
     recommended_orders_rows = "\n".join(order_rows) if order_rows else "| None | WAIT | 0 | 0.00 | 0.00 | 0.00 | 0.00 | 0.0% |"
 
     cash_weight_pct = round((cash / real_portfolio_val) * 100.0, 2) if real_portfolio_val > 0 else 100.0
-    ongc_div = accrued_dividends.get("ONGC", 80.0)
+    accrued_div_items = [f"{sym} Accrued Dividend: ₹{amt:,.2f}" for sym, amt in accrued_dividends.items() if amt > 0]
+    accrued_div_str = ", ".join(accrued_div_items) if accrued_div_items else "None"
+
+    onboarding_banner = ""
+    if session_status == "AWAITING_USER_ONBOARDING":
+        onboarding_banner = "\n> [!IMPORTANT]\n> **Awaiting User Onboarding:** Portfolio is uninitialized. Complete Day-0 onboarding via `/api/onboarding/import` or the Onboarding Wizard to begin automated daily audits.\n"
 
     # Render standardized Sections A-H markdown
     report_lines = [
         f"# Daily Post-Close Audit & Strategy Report",
         f"**Date:** {run_date} | **Run ID:** `{run_id}` | **Session Status:** `{session_status}`",
-        "",
+        onboarding_banner,
         "---",
         "",
         "## Section A: Executive Summary & Daily P&L Overview",
@@ -1099,7 +1216,7 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
         f"- **Estimated STCG Tax Reserve (20%):** ₹{tax_reserve:,.2f}",
         f"- **Total Portfolio Liquidity:** {cash_weight_pct:.1f}% of equity",
         f"- **Margin / Collateral Utilization:** ₹0.00",
-        f"- **Accrued Dividends:** ONGC Accrued Dividend: ₹{ongc_div:.2f} (Pending bank credit / intake confirmation; tracked separately from liquid cash)",
+        f"- **Accrued Dividends:** {accrued_div_str} (Pending bank credit / intake confirmation; tracked separately from liquid cash)",
         "",
         "---",
         "",
@@ -1210,8 +1327,8 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def route_after_reconciler(state: DailyAuditState) -> str:
-    """Route to self_audit if holiday or skipped; else scanner."""
-    if state.get("session_status") == "MARKET_CLOSED_SKIP" or state.get("is_market_holiday"):
+    """Route to self_audit if holiday, skipped, or awaiting onboarding; else scanner."""
+    if state.get("session_status") in ("MARKET_CLOSED_SKIP", "AWAITING_USER_ONBOARDING") or state.get("is_market_holiday"):
         return "self_audit"
     return "scanner"
 
@@ -1267,11 +1384,9 @@ async def get_compiled_daily_audit_graph(
 __all__ = [
     "DailyAuditState",
     "MANDATORY_FOOTER",
-    "NSE_HOLIDAYS_2026",
-    "DEFAULT_LIVE_HOLDINGS",
-    "DEFAULT_ACTIVE_GTTS",
-    "DEFAULT_WATCHLIST",
     "DEFAULT_STRATEGY_RULES",
+    "is_nse_market_holiday",
+    "is_nse_market_holiday_sync",
     "reconciler_node",
     "scanner_node",
     "risk_critic_node",

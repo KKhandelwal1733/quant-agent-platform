@@ -284,3 +284,22 @@ def test_nl_execution_models():
         diff_summary=["Add 50 BHARTIARTL @ 1600", "Deduct cash ₹80,000"]
     )
     assert diff.projected_cash == 420000.0
+
+
+def test_exchange_holiday_contract():
+    from contracts.models.pydantic_models import ExchangeHoliday, HolidaySessionType
+
+    hol = ExchangeHoliday(
+        exchange="NSE",
+        holiday_date=date(2026, 1, 26),
+        session_type=HolidaySessionType.FULL_CLOSURE,
+        description="Republic Day",
+        source_url="https://www.nseindia.com/api/holiday-master?type=trading",
+        content_sha256="abc123456789",
+        is_user_override=False,
+    )
+    assert hol.exchange == "NSE"
+    assert hol.holiday_date == date(2026, 1, 26)
+    assert hol.session_type == HolidaySessionType.FULL_CLOSURE
+    assert hol.description == "Republic Day"
+    assert hol.is_user_override is False

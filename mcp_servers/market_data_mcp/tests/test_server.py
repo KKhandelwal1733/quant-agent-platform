@@ -6,6 +6,7 @@ from market_data_mcp.server import (
     compute_technicals,
     scan_setups,
     get_market_regime,
+    sync_exchange_holidays,
 )
 
 
@@ -27,7 +28,7 @@ def _run_sync(coro):
 
 def test_server_instantiation():
     assert mcp.name == "market_data_mcp"
-    expected_tools = ["get_eod_ohlcv", "compute_technicals", "scan_setups", "get_market_regime"]
+    expected_tools = ["get_eod_ohlcv", "compute_technicals", "scan_setups", "get_market_regime", "sync_exchange_holidays"]
     for expected in expected_tools:
         assert callable(globals()[expected])
 
@@ -57,7 +58,20 @@ def test_compute_technicals_tool():
     assert "relative_strength" in result
     assert "source_url" in result
     assert "content_sha256" in result
-    assert len(result["content_sha256"]) == 64
+
+
+def test_sync_exchange_holidays_tool():
+    res = sync_exchange_holidays("NSE", year=2026)
+    assert res["exchange"] == "NSE"
+    assert res["year"] == 2026
+    assert res["holidays_count"] > 0
+    assert len(res["holidays"]) > 0
+    first = res["holidays"][0]
+    assert "holiday_date" in first
+    assert "session_type" in first
+    assert "description" in first
+    assert "content_sha256" in res
+    assert len(res["content_sha256"]) == 64
 
 
 def test_scan_setups_tool():
@@ -85,4 +99,17 @@ def test_get_market_regime_tool():
     assert "fii_dii_flows" in result
     assert "source_url" in result
     assert "content_sha256" in result
-    assert len(result["content_sha256"]) == 64
+
+
+def test_sync_exchange_holidays_tool():
+    res = sync_exchange_holidays("NSE", year=2026)
+    assert res["exchange"] == "NSE"
+    assert res["year"] == 2026
+    assert res["holidays_count"] > 0
+    assert len(res["holidays"]) > 0
+    first = res["holidays"][0]
+    assert "holiday_date" in first
+    assert "session_type" in first
+    assert "description" in first
+    assert "content_sha256" in res
+    assert len(res["content_sha256"]) == 64

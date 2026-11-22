@@ -16,6 +16,9 @@ MANDATED_TOOLS = {
     "settle_queued_paper_orders",
     "commit_execution_batch",
     "record_daily_run_artifacts",
+    "upsert_exchange_holidays",
+    "get_exchange_holidays",
+    "sync_exchange_holidays",
 }
 
 
@@ -26,7 +29,7 @@ def test_fastmcp_instantiation():
 
 
 def test_all_eleven_tools_registered():
-    """Ensure all 11 mandated domain tools are registered on FastMCP server."""
+    """Ensure all mandated domain tools are registered on FastMCP server."""
     tool_names = set()
 
     if hasattr(mcp, "list_tools") and callable(mcp.list_tools):
@@ -40,5 +43,5 @@ def test_all_eleven_tools_registered():
     elif hasattr(mcp, "_tool_manager") and hasattr(mcp._tool_manager, "_tools"):
         tool_names = set(mcp._tool_manager._tools.keys())
 
-    assert len(tool_names) == 11, f"Expected 11 registered tools, got {len(tool_names)}: {tool_names}"
+    assert len(tool_names) == 14, f"Expected 14 registered tools, got {len(tool_names)}: {tool_names}"
     assert MANDATED_TOOLS == tool_names

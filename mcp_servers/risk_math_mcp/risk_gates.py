@@ -215,36 +215,6 @@ def evaluate_gates(
     if price_history:
         corr_matrix = compute_pairwise_correlations(price_history, window=60)
         correlation_alerts = check_high_correlations(corr_matrix, threshold=0.70)
-        # Check known high-correlation pairs explicitly if both present in holdings/trade
-        all_symbols = set()
-        if isinstance(holdings, list):
-            all_symbols.update(str(h.get("symbol", h.get("ticker", ""))).upper() for h in holdings)
-        elif isinstance(holdings, dict):
-            all_symbols.update(k.upper() for k in holdings.keys())
-        all_symbols.add(ticker)
-
-        known_pairs = [
-            ("GOLDBEES", "SILVERBEES"),
-            ("SBIN", "KFINTECH"),
-            ("ONGC", "RELIANCE"),
-            ("ONGC", "NTPC"),
-            ("NTPC", "RELIANCE"),
-        ]
-        for a, b in known_pairs:
-            if a in all_symbols and b in all_symbols:
-                c_val = corr_matrix.get(a, {}).get(b, 0.0)
-                if c_val > 0.70 and not any(
-                    (ca.get("ticker_a") == a and ca.get("ticker_b") == b)
-                    or (ca.get("ticker_a") == b and ca.get("ticker_b") == a)
-                    for ca in correlation_alerts
-                ):
-                    correlation_alerts.append({
-                        "ticker_a": a,
-                        "ticker_b": b,
-                        "correlation": c_val,
-                        "threshold": 0.70,
-                        "alert": f"Known high-correlation pair alert: {a} and {b} ({c_val:.2f} > 0.70)",
-                    })
 
     approved = len(flags) == 0
 

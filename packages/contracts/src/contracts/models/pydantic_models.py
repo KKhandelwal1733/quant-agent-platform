@@ -37,6 +37,22 @@ class SetupOutcome(str, Enum):
     REJECTED = "REJECTED"
 
 
+class HolidaySessionType(str, Enum):
+    FULL_CLOSURE = "FULL_CLOSURE"
+    SPECIAL_SESSION = "SPECIAL_SESSION"
+
+
+class ExchangeHoliday(BaseModel):
+    exchange: str = Field(default="NSE", description="Exchange code, e.g. NSE, BSE")
+    holiday_date: dt_date = Field(..., description="Date of holiday or special trading session")
+    session_type: HolidaySessionType = Field(default=HolidaySessionType.FULL_CLOSURE, description="Closure type: FULL_CLOSURE or SPECIAL_SESSION")
+    description: str = Field(..., description="Holiday name or reason, e.g. Republic Day")
+    source_url: Optional[str] = Field(None, description="Source URL where holiday was scraped/verified")
+    content_sha256: Optional[str] = Field(None, description="SHA256 of official holiday source content")
+    is_user_override: bool = Field(default=False, description="Whether record was manually entered or overridden by user")
+    updated_at: Optional[dt_datetime] = Field(None, description="Timestamp of last update")
+
+
 class Holding(BaseModel):
     symbol: str = Field(..., description="NSE/BSE trading ticker symbol, e.g., 'TCS'")
     quantity: int = Field(..., gt=0, description="Total active shares held")
