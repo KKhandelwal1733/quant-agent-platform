@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 import sys
 import uuid
+import hmac
+import hashlib
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Dict, List, Optional
@@ -523,6 +525,24 @@ async def commit_execution_batch(batch_id: str, hitl_token: str) -> dict[str, An
         raise ValueError("Invalid HITL token: authorization token is required")
     if hitl_token.startswith("INVALID") or hitl_token == "rejected":
         raise ValueError("Invalid HITL token: token verification rejected")
+    secret = os.environ.get("HITL_HMAC_SECRET") or os.environ.get("HITL_SECRET_KEY")
+    if secret and hitl_token.startswith("v1."):
+        parts = hitl_token.split(".")
+        if len(parts) != 4:
+            raise ValueError("Invalid HITL token: malformed HMAC signature")
+        token_batch, expires_text, signature = parts[1], parts[2], parts[3]
+        if token_batch != batch_id:
+            raise ValueError("Invalid HITL token: batch binding mismatch")
+        try:
+            expires = int(expires_text)
+        except ValueError:
+            raise ValueError("Invalid HITL token: malformed expiry")
+        if datetime.now(timezone.utc).timestamp() >= expires:
+            raise ValueError("Invalid HITL token: token has expired")
+        payload = f"{token_batch}.{expires_text}"
+        expected = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, signature):
+            raise ValueError("Invalid HITL token: HMAC verification failed")
 
     async with get_db_session() as session:
         batch = await repo.get_pending_batch(session, batch_id)
