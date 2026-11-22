@@ -476,10 +476,17 @@ async def get_strategy_rules(session: AsyncSession) -> Sequence[StrategyRule]:
 
 
 async def record_audit_run(session: AsyncSession, data: dict) -> AuditRun:
-    """Insert an audit run record."""
+    """Insert or update the audit run for a given run_date (idempotent)."""
     async with session.begin_nested():
-        row = AuditRun(**data)
-        session.add(row)
+        stmt = select(AuditRun).where(AuditRun.audit_date == data["audit_date"])
+        row = (await session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            row = AuditRun(**data)
+            session.add(row)
+        else:
+            for key, value in data.items():
+                if key not in {"id"}:
+                    setattr(row, key, value)
         await session.flush()
     return row
 

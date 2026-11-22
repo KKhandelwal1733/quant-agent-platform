@@ -193,3 +193,55 @@ def list_available_skills(skills_dir: Optional[Path] = None) -> List[str]:
         if entry.is_dir() and (entry / "SKILL.md").is_file():
             available.append(entry.name)
     return available
+
+
+def load_scanner_skills(skills_dir: Optional[Path] = None) -> List[LoadedSkill]:
+    """Load all skills mapped to the research-scanner node."""
+    return load_skills_for_node("scanner", skills_dir=skills_dir)
+
+
+def load_risk_critic_skills(skills_dir: Optional[Path] = None) -> List[LoadedSkill]:
+    """Load all skills mapped to the risk-critic node."""
+    return load_skills_for_node("risk_critic", skills_dir=skills_dir)
+
+
+def load_paper_executor_skills(skills_dir: Optional[Path] = None) -> List[LoadedSkill]:
+    """Load all skills mapped to the paper-executor node."""
+    return load_skills_for_node("paper_executor", skills_dir=skills_dir)
+
+
+def load_live_ticket_skills(skills_dir: Optional[Path] = None) -> List[LoadedSkill]:
+    """Load all skills mapped to the live-ticket node."""
+    return load_skills_for_node("live_ticket", skills_dir=skills_dir)
+
+
+def assemble_scanner_prompt(base_prompt: str = "", skills_dir: Optional[Path] = None) -> str:
+    """Assemble complete system prompt for the research-scanner node."""
+    return assemble_prompt_for_node("scanner", base_prompt=base_prompt, skills_dir=skills_dir)
+
+
+def assemble_risk_critic_prompt(base_prompt: str = "", skills_dir: Optional[Path] = None) -> str:
+    """Assemble complete system prompt for the risk-critic node."""
+    return assemble_prompt_for_node("risk_critic", base_prompt=base_prompt, skills_dir=skills_dir)
+
+
+__all__ = [
+    "DEFAULT_SKILLS_DIR",
+    "NODE_SKILL_MAPPING",
+    "SkillMetadata",
+    "LoadedSkill",
+    "parse_skill_content",
+    "parse_skill_file",
+    "load_skill",
+    "get_skills_for_node",
+    "load_skills_for_node",
+    "assemble_prompt_for_node",
+    "list_available_skills",
+    "load_scanner_skills",
+    "load_risk_critic_skills",
+    "load_paper_executor_skills",
+    "load_live_ticket_skills",
+    "assemble_scanner_prompt",
+    "assemble_risk_critic_prompt",
+]
+

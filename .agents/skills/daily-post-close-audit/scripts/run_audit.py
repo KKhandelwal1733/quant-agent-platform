@@ -75,6 +75,8 @@ def generate_report(data: dict) -> str:
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Run daily post-close audit report.")
     parser.add_argument("--input", "-i", type=str, help="Path to input JSON audit state.")
     parser.add_argument("--output", "-o", type=str, help="Path to write generated markdown report.")

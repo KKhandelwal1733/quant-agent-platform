@@ -338,6 +338,10 @@ class AuditRun(Base):
     portfolio_equity: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
     executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
+    __table_args__ = (
+        Index("ix_audit_run_date_unique", "audit_date", unique=True),
+    )
+
 
 # --- 17. Tool Audit Logs ---
 class ToolAuditLog(Base):
