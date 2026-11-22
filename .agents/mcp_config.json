@@ -1,0 +1,85 @@
+{
+  "mcpServers": {
+    "market_data_mcp": {
+      "command": "python",
+      "args": ["-m", "market_data_mcp.server"],
+      "cwd": "mcp_servers",
+      "env": {
+        "PYTHONPATH": "."
+      },
+      "lazy": true,
+      "timeoutSeconds": 600,
+      "enabledTools": [
+        "get_eod_ohlcv",
+        "compute_technicals",
+        "scan_setups",
+        "get_market_regime"
+      ]
+    },
+    "filings_news_mcp": {
+      "command": "python",
+      "args": ["-m", "filings_news_mcp.server"],
+      "cwd": "mcp_servers",
+      "env": {
+        "PYTHONPATH": "."
+      },
+      "lazy": true,
+      "enabledTools": [
+        "get_quarterly_fundamentals",
+        "fetch_corporate_actions",
+        "screen_fundamentals"
+      ]
+    },
+    "risk_math_mcp": {
+      "command": "python",
+      "args": ["-m", "risk_math_mcp.server"],
+      "cwd": "mcp_servers",
+      "env": {
+        "PYTHONPATH": "."
+      },
+      "enabledTools": [
+        "evaluate_risk_gates",
+        "run_monte_carlo",
+        "calculate_indian_charges",
+        "compute_position_size"
+      ],
+      "toolConfiguration": {
+        "run_monte_carlo": {
+          "background": "always"
+        }
+      }
+    },
+    "ledger_mcp": {
+      "command": "python",
+      "args": ["-m", "ledger_mcp.server"],
+      "cwd": "mcp_servers",
+      "env": {
+        "PYTHONPATH": "."
+      },
+      "enabledTools": [
+        "get_portfolio_snapshot",
+        "get_active_gtts",
+        "get_recent_trades",
+        "get_cash_and_tax_state",
+        "get_strategy_rules",
+        "get_watchlist",
+        "preview_execution_batch",
+        "execute_paper_order",
+        "settle_queued_paper_orders",
+        "commit_execution_batch",
+        "record_daily_run_artifacts"
+      ],
+      "toolConfiguration": {
+        "get_portfolio_snapshot": {
+          "eager": true
+        },
+        "get_active_gtts": {
+          "eager": true
+        },
+        "preview_execution_batch": {
+          "eager": true
+        }
+      }
+    }
+  }
+}
