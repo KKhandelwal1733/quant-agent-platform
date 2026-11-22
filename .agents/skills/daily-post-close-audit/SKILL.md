@@ -30,4 +30,4 @@ This skill automates the end-of-day audit procedure for Indian cash equity swing
 5. **Mandatory Human-in-the-Loop Synchronization**:
    - Present the rendered report to the user.
    - Ensure the report concludes with the mandatory footer prompt:
-     > "Did you execute today's recommended trade(s), modify any quantities/prices, or keep all holdings the same? Reply with 'Accepted', 'Kept Same', or your exact trade details so I can sync Live_Portfolio_Master_Tracker on your next run."
+     > "Did you execute today's recommended trade(s), modify any quantities/prices, or keep all holdings the same? Reply with 'Accepted', 'Kept Same', or your exact trade details so I can sync on your next run."

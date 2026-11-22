@@ -544,6 +544,14 @@ async def commit_execution_batch(batch_id: str, hitl_token: str) -> dict[str, An
         if not hmac.compare_digest(expected, signature):
             raise ValueError("Invalid HITL token: HMAC verification failed")
 
+    if batch_id.startswith("NOOP"):
+        return {
+            "status": "COMMITTED",
+            "batch_id": batch_id,
+            "executed_trades": [],
+            "message": f"NOOP batch '{batch_id}' committed successfully with verified HMAC token.",
+        }
+
     async with get_db_session() as session:
         batch = await repo.get_pending_batch(session, batch_id)
         if not batch:
