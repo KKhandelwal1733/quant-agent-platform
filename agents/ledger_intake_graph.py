@@ -58,9 +58,9 @@ Rules:
    Use the provided holding_quantity_map to resolve the exact integer quantity (floor division for half).
    If the symbol is NOT in holding_quantity_map or held quantity is 0, set clarification_question asking for the current quantity of that symbol.
 3. Compound instructions:
-   Extract EVERY discrete action in the message (e.g. a BUY plus a PLACE_GTT stop-loss plus a CONFIRM_DIVIDEND_CREDIT).
+   Extract EVERY discrete action in the message (e.g. a BUY plus a PLACE_GTT stop-loss plus a CONFIRM_DIVIDEND_CREDIT). Populate optional `stop_loss` / `target_price` on BUY actions if stated, and set `raw_text` to the matching clause.
 4. Missing or ambiguous fields:
-   NEVER invent prices, quantities, or symbols. If symbol, quantity, or execution price is missing for a BUY/SELL, set clarification_question listing the missing field(s).
+   NEVER invent prices, quantities, or symbols, and NEVER compute P&L, taxes, or brokerage. If symbol, quantity, or execution price is missing for a BUY/SELL, set clarification_question listing the missing field(s).
 5. Always normalize stock symbols to uppercase NSE ticker symbols (e.g., SBIN, INFY, MARICO, ONGC, RELIANCE).
 """
 

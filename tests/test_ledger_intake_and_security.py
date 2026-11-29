@@ -4,16 +4,19 @@ from typing import Optional
 import httpx
 import pytest
 
-from agents.daily_audit_graph import MANDATORY_FOOTER, self_audit_node
+from agents.daily_audit_graph import MANDATORY_FOOTER, scanner_node, self_audit_node
 from agents.ledger_intake_graph import parse_ledger_intake
 from agents.llm_factory import (
     DEFAULT_AUDIT_MODEL,
     DEFAULT_FALLBACK_MODEL,
     DEFAULT_INTAKE_MODEL,
     LLMConfigurationError,
+    extract_grounding_citations,
     get_audit_llm,
     get_intake_llm,
+    get_web_search_llm,
     invoke_audit_llm_with_fallback,
+    invoke_web_search_llm,
 )
 from apps.api.main import APP
 from apps.api.security import mint_hitl_token, verify_hitl_token
@@ -224,3 +227,55 @@ async def test_intake_structured_parsing_error_returns_clarification(monkeypatch
     assert res["status"] == "NEED_CLARIFICATION"
     assert res["actions"] == []
     assert "symbol" in res["clarification_question"].lower()
+
+
+@pytest.mark.asyncio
+async def test_web_search_llm_binding_and_scanner_grounding(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("ENABLE_GEMINI_WEB_SEARCH", "true")
+
+    bound = get_web_search_llm()
+    tools = bound.kwargs.get("tools", [])
+    assert any(isinstance(t, dict) and "google_search" in t for t in tools)
+
+    fake_resp = type(
+        "_SearchResp",
+        (),
+        {
+            "content": "BEL won a new defense electronics order.",
+            "response_metadata": {
+                "grounding_metadata": {
+                    "grounding_chunks": [
+                        {"web": {"uri": "https://www.nseindia.com/announcements/bel", "title": "NSE Announcements"}}
+                    ]
+                }
+            },
+        },
+    )()
+    cites = extract_grounding_citations(fake_resp)
+    assert len(cites) == 1
+    assert cites[0]["source_url"] == "https://www.nseindia.com/announcements/bel"
+    assert len(cites[0]["content_sha256"]) == 64
+
+    class _FakeSearchBound:
+        async def ainvoke(self, messages):
+            return fake_resp
+
+    monkeypatch.setattr("agents.llm_factory.get_web_search_llm", lambda **kw: _FakeSearchBound())
+    res = await invoke_web_search_llm("BEL NSE news")
+    assert "BEL" in res["text"]
+    assert res["citations"][0]["source_url"] == "https://www.nseindia.com/announcements/bel"
+
+    monkeypatch.setattr("agents.daily_audit_graph.invoke_web_search_llm", lambda msgs, **kw: _FakeSearchBound().ainvoke(msgs))
+
+    async def _fake_scanner_search(msgs, **kw):
+        return res
+
+    monkeypatch.setattr("agents.daily_audit_graph.invoke_web_search_llm", _fake_scanner_search)
+    scan_out = await scanner_node({
+        "run_date": "2026-11-29",
+        "live_holdings": [{"symbol": "BEL"}],
+        "watchlist": ["INFY"],
+    })
+    assert len(scan_out["web_search_findings"]) == 1
+    assert scan_out["web_search_findings"][0]["citations"][0]["source_url"] == "https://www.nseindia.com/announcements/bel"
