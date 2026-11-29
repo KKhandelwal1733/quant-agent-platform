@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import yaml
+from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 DEFAULT_SKILLS_DIR = Path(__file__).resolve().parents[1] / ".agents" / "skills"
@@ -225,6 +226,61 @@ def assemble_risk_critic_prompt(base_prompt: str = "", skills_dir: Optional[Path
     return assemble_prompt_for_node("risk_critic", base_prompt=base_prompt, skills_dir=skills_dir)
 
 
+def get_skill_index_for_node(
+    node_name: str,
+    skills_dir: Optional[Path] = None,
+) -> List[SkillMetadata]:
+    """Return lightweight YAML frontmatter metadata (name + description) for progressive disclosure."""
+    skills = load_skills_for_node(node_name, skills_dir=skills_dir)
+    return [SkillMetadata(name=s.name, description=s.description) for s in skills]
+
+
+def assemble_progressive_prompt_for_node(
+    node_name: str,
+    base_prompt: str = "",
+    skills_dir: Optional[Path] = None,
+) -> str:
+    """
+    Assemble a lean progressive-disclosure prompt containing only skill metadata (name + description).
+    Full SKILL.md bodies are loaded on demand via `create_skill_loader_tool`.
+    """
+    index = get_skill_index_for_node(node_name, skills_dir=skills_dir)
+    sections: List[str] = []
+    if base_prompt.strip():
+        sections.append(base_prompt.strip())
+
+    sections.append(f"## Available Quantitative Skills for Node: `{node_name}`")
+    sections.append(
+        "Use `load_skill_instructions(skill_name)` when you need detailed rules, constraints, "
+        "or tool-routing instructions for a specific skill:"
+    )
+    for meta in index:
+        sections.append(f"- `{meta.name}`: {meta.description}")
+    return "\n\n".join(sections) + "\n"
+
+
+def create_skill_loader_tool(
+    allowed_skills: Optional[List[str]] = None,
+    skills_dir: Optional[Path] = None,
+):
+    """Create a LangChain @tool that loads full SKILL.md instructions on demand."""
+    allowed_set = set(allowed_skills) if allowed_skills is not None else None
+
+    @tool("load_skill_instructions")
+    def load_skill_instructions(skill_name: str) -> str:
+        """Load the full SKILL.md instructions for an authorized quantitative trading skill."""
+        if allowed_set is not None and skill_name not in allowed_set:
+            valid = ", ".join(sorted(allowed_set))
+            return f"Skill '{skill_name}' is not authorized for this node. Authorized skills: {valid}"
+        try:
+            loaded = load_skill(skill_name, skills_dir=skills_dir)
+        except (FileNotFoundError, ValueError) as exc:
+            return f"Unable to load skill '{skill_name}': {exc}"
+        return f"### Skill: `{loaded.name}`\n**Description**: {loaded.description}\n\n{loaded.body}"
+
+    return load_skill_instructions
+
+
 __all__ = [
     "DEFAULT_SKILLS_DIR",
     "NODE_SKILL_MAPPING",
@@ -235,7 +291,10 @@ __all__ = [
     "load_skill",
     "get_skills_for_node",
     "load_skills_for_node",
+    "get_skill_index_for_node",
     "assemble_prompt_for_node",
+    "assemble_progressive_prompt_for_node",
+    "create_skill_loader_tool",
     "list_available_skills",
     "load_scanner_skills",
     "load_risk_critic_skills",

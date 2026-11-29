@@ -84,36 +84,40 @@ async def test_onboarding_import_natural_language_requires_gemini_key(monkeypatc
 
 
 async def test_onboarding_import_natural_language_llm_mocked(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    from contracts.models.pydantic_models import ParsedOnboardingHolding, ParsedOnboardingPortfolio
+
     monkeypatch.setattr("apps.api.main.ROOT", tmp_path)
     monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
 
-    class _FakeResp:
-        def raise_for_status(self):
-            return None
+    class _FakeStructuredLLM:
+        def __init__(self, include_raw: bool = False):
+            self.include_raw = include_raw
 
-        def json(self):
-            return {
-                "candidates": [
-                    {
-                        "content": {
-                            "parts": [
-                                {
-                                    "text": '{"holdings":[{"symbol":"TCS","quantity":5,"average_price":3700,"hard_stop_price":3550,"sector":"IT"}],"liquid_cash":15000,"watchlist":["INFY"]}'
-                                }
-                            ]
-                        }
-                    }
-                ]
-            }
+        async def ainvoke(self, prompt):
+            parsed = ParsedOnboardingPortfolio(
+                holdings=[
+                    ParsedOnboardingHolding(
+                        symbol="TCS",
+                        quantity=5,
+                        average_price=3700.0,
+                        hard_stop_price=3550.0,
+                        sector="IT",
+                    )
+                ],
+                liquid_cash=15000.0,
+                watchlist=["INFY"],
+            )
+            if self.include_raw:
+                return {"raw": None, "parsed": parsed, "parsing_error": None}
+            return parsed
 
-    orig_post = httpx.AsyncClient.post
+    class _FakeLLM:
+        def with_structured_output(self, schema, method="json_schema", include_raw=False):
+            assert schema is ParsedOnboardingPortfolio
+            assert method == "json_schema"
+            return _FakeStructuredLLM(include_raw=include_raw)
 
-    async def _fake_post(self, url, **kwargs):
-        if "generativelanguage.googleapis.com" in str(url):
-            return _FakeResp()
-        return await orig_post(self, url, **kwargs)
-
-    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+    monkeypatch.setattr("apps.api.main.get_intake_llm", lambda: _FakeLLM())
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=APP), base_url="http://test") as client:
         resp = await client.post(
             "/api/onboarding/import",

@@ -16,3 +16,4 @@ node_modules/
 *.sqlite*
 .env*
 !*.example
+.agents/skills/langchain-*

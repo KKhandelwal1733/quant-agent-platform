@@ -19,8 +19,10 @@ from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from langgraph.types import Command
 
-from agents.daily_audit_graph import compile_daily_audit_graph
+from agents.daily_audit_graph import DEFAULT_RECURSION_LIMIT, compile_daily_audit_graph
 from agents.ledger_intake_graph import invoke_ledger_intake
+from agents.llm_factory import LLMConfigurationError, get_intake_llm, get_intake_model_name
+from contracts.models.pydantic_models import ParsedOnboardingPortfolio
 from mcp_servers.ledger_mcp.server import commit_execution_batch
 from apps.api.security import mint_hitl_token, verify_hitl_token
 
@@ -111,63 +113,63 @@ async def portfolio_status():
 
 
 async def _parse_natural_language_onboarding_llm(text: str) -> Dict[str, Any]:
-    """Use Gemini (gemini-2.5-flash) to extract structured Day-0 holdings/cash from natural language."""
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise HTTPException(status_code=503, detail="GEMINI_API_KEY is required for natural language onboarding")
-
-    import httpx
+    """Use ChatGoogleGenerativeAI structured output to extract Day-0 holdings/cash from natural language."""
+    try:
+        llm = get_intake_llm()
+    except LLMConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     prompt = (
-        "Extract the user's Day-0 Indian equity portfolio from the text below into strict JSON.\n"
+        "Extract the user's Day-0 Indian equity portfolio from the text below into the structured schema.\n"
         "Rules:\n"
         "- Do NOT perform arithmetic or invent numbers not stated by the user.\n"
-        "- Return an object with keys: holdings (list of {symbol, quantity, average_price, hard_stop_price, sector}), "
-        "liquid_cash (number), watchlist (list of ticker strings).\n"
-        "- Use uppercase NSE ticker symbols (e.g., INFY, TCS, HDFCBANK). Default sector to 'GENERAL' and hard_stop_price to 0 if not stated.\n\n"
+        "- Use uppercase NSE ticker symbols (e.g., INFY, TCS, HDFCBANK).\n"
+        "- Default sector to 'GENERAL' and hard_stop_price to 0.0 if not stated.\n\n"
         f"User text:\n{text}"
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    body = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.0,
-            "responseMimeType": "application/json",
-        },
-    }
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(url, json=body)
-            resp.raise_for_status()
-            raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(raw_text)
+        structured_llm = llm.with_structured_output(
+            ParsedOnboardingPortfolio,
+            method="json_schema",
+            include_raw=True,
+        )
+        raw_result = await structured_llm.ainvoke(prompt)
+        if isinstance(raw_result, dict):
+            if raw_result.get("parsing_error") is not None or not isinstance(
+                raw_result.get("parsed"), ParsedOnboardingPortfolio
+            ):
+                raise ValueError(f"Structured output parsing error: {raw_result.get('parsing_error')}")
+            parsed = raw_result["parsed"]
+        else:
+            parsed = raw_result
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"LLM onboarding parser failed: {exc}") from exc
 
     holdings: list[dict[str, Any]] = []
-    for item in parsed.get("holdings", []) or []:
-        sym = str(item.get("symbol", "")).strip().upper()
-        qty = int(item.get("quantity", 0) or 0)
-        avg_p = float(item.get("average_price", 0.0) or 0.0)
-        stop_p = float(item.get("hard_stop_price", 0.0) or 0.0)
+    for item in parsed.holdings:
+        sym = item.symbol.strip().upper()
+        qty = int(item.quantity or 0)
+        avg_p = float(item.average_price or 0.0)
+        stop_p = float(item.hard_stop_price or 0.0)
+        curr_p = float(item.current_price if item.current_price is not None and item.current_price > 0 else avg_p)
         if sym and qty > 0:
             holdings.append({
                 "symbol": sym,
                 "quantity": qty,
                 "average_price": avg_p,
-                "current_price": float(item.get("current_price", avg_p) or avg_p),
+                "current_price": curr_p,
                 "hard_stop_price": stop_p if stop_p > 0 else round(avg_p * 0.95, 2),
-                "sector": str(item.get("sector", "GENERAL") or "GENERAL"),
+                "sector": (item.sector or "GENERAL").strip() or "GENERAL",
             })
-    liquid_cash = float(parsed.get("liquid_cash", 0.0) or 0.0)
-    watchlist = [str(s).strip().upper() for s in (parsed.get("watchlist", []) or []) if str(s).strip()]
+    liquid_cash = float(parsed.liquid_cash or 0.0)
+    watchlist = [str(s).strip().upper() for s in parsed.watchlist if str(s).strip()]
     return {
         "holdings": holdings,
         "cash": {"liquid_cash": liquid_cash, "stcg_tax_reserve": 0.0},
         "watchlist": watchlist,
-        "parser": "gemini-2.5-flash",
+        "parser": get_intake_model_name(),
     }
 
 
@@ -619,7 +621,10 @@ async def trigger_run(payload: Dict[str, Any] | None = None, _: None = Depends(r
     state = payload or {}
     app = compile_daily_audit_graph()
     thread_id = state.get("thread_id") or f"api-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
-    result = await app.ainvoke(state, config={"configurable": {"thread_id": thread_id}})
+    result = await app.ainvoke(
+        state,
+        config={"configurable": {"thread_id": thread_id}, "recursion_limit": DEFAULT_RECURSION_LIMIT},
+    )
     return {"thread_id": thread_id, "status": "TRIGGERED", "result": result}
 
 
@@ -640,7 +645,10 @@ async def intake_chat(payload: Dict[str, Any]):
                 qty_map = {str(getattr(r, "symbol", "")).upper(): int(getattr(r, "quantity", 0) or 0) for r in rows}
         except Exception:
             qty_map = {}
-    result = await invoke_ledger_intake(message, qty_map)
+    try:
+        result = await invoke_ledger_intake(message, qty_map)
+    except LLMConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     if isinstance(result, dict) and result.get("batch_id"):
         try:
             result["hitl_token"] = mint_hitl_token(result["batch_id"])
@@ -821,7 +829,10 @@ async def intake_commit(payload: Dict[str, Any]):
     daily_app = compile_daily_audit_graph()
     resumed = await daily_app.ainvoke(
         Command(resume={"approved": True, "token": token}),
-        config={"configurable": {"thread_id": str(payload.get("thread_id", "api-daily-audit"))}},
+        config={
+            "configurable": {"thread_id": str(payload.get("thread_id", "api-daily-audit"))},
+            "recursion_limit": DEFAULT_RECURSION_LIMIT,
+        },
     )
     return {"commit": result, "daily_audit_resume": resumed}
 

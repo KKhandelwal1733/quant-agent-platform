@@ -5,7 +5,8 @@ Enforces strict typing, field constraints, and JSON schema compatibility.
 import datetime as _dt
 from datetime import date as dt_date, datetime as dt_datetime, timezone as dt_timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
+import uuid
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
@@ -358,15 +359,54 @@ class DailyAuditReport(BaseModel):
 # --- Natural Language (NL) Two-Phase Execution Models ---
 
 class ParsedTradeAction(BaseModel):
-    action_id: str = Field(..., description="Unique action ID within the batch")
+    action_id: str = Field(
+        default_factory=lambda: f"act-{uuid.uuid4().hex[:8]}",
+        description="Unique action ID within the batch",
+    )
     action_type: NLActionType = Field(..., description="Parsed user intent: BUY, SELL, SET_STOP_LOSS, etc.")
     symbol: Optional[str] = Field(None, description="Target stock symbol")
     quantity: Optional[int] = Field(None, gt=0, description="Quantity of shares")
     price: Optional[float] = Field(None, gt=0.0, description="Target limit price")
     stop_loss: Optional[float] = Field(None, gt=0.0, description="Specified stop loss price")
+    trigger_price: Optional[float] = Field(None, gt=0.0, description="Specified GTT trigger price")
     target_price: Optional[float] = Field(None, gt=0.0, description="Specified take-profit price")
+    amount: Optional[float] = Field(None, gt=0.0, description="Dividend or cash credit amount in INR")
     notes: Optional[str] = Field(None, description="Discretionary context or reasoning")
     raw_text: str = Field(default="", description="Original natural language sentence segment")
+
+
+class ParsedLedgerIntake(BaseModel):
+    is_quick_confirm: bool = Field(
+        default=False,
+        description="True when user replies with Accepted, Kept Same, no changes, or hold all.",
+    )
+    quick_confirm_type: Optional[Literal["ACCEPTED", "KEPT_SAME"]] = Field(
+        default=None,
+        description="Quick confirmation type if is_quick_confirm is True; otherwise None.",
+    )
+    actions: List[ParsedTradeAction] = Field(
+        default_factory=list,
+        description="List of discrete parsed trade or ledger actions.",
+    )
+    clarification_question: Optional[str] = Field(
+        default=None,
+        description="Clarifying question if required fields (symbol, quantity, price, or holding) are missing.",
+    )
+
+
+class ParsedOnboardingHolding(BaseModel):
+    symbol: str = Field(..., description="Uppercase NSE ticker symbol, e.g. INFY, TCS, HDFCBANK")
+    quantity: int = Field(..., gt=0, description="Number of shares held")
+    average_price: float = Field(..., ge=0.0, description="Average buy price per share")
+    current_price: Optional[float] = Field(None, ge=0.0, description="Current market price if stated")
+    hard_stop_price: float = Field(default=0.0, ge=0.0, description="Hard stop loss price; 0 if not stated")
+    sector: str = Field(default="GENERAL", description="Industry sector; default GENERAL")
+
+
+class ParsedOnboardingPortfolio(BaseModel):
+    holdings: List[ParsedOnboardingHolding] = Field(default_factory=list)
+    liquid_cash: float = Field(default=0.0, ge=0.0, description="Available liquid cash in INR")
+    watchlist: List[str] = Field(default_factory=list, description="Watchlist NSE ticker symbols")
 
 
 class ParsedExecutionBatch(BaseModel):

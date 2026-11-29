@@ -35,6 +35,7 @@ import uuid
 
 from typing_extensions import TypedDict
 
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import Command, interrupt
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -44,13 +45,17 @@ from agents.checkpointer import (
     get_memory_checkpointer,
     get_sync_checkpointer,
 )
+from agents.llm_factory import invoke_audit_llm_with_fallback
 from agents.skill_loader import (
+    assemble_progressive_prompt_for_node,
     assemble_scanner_prompt,
     assemble_risk_critic_prompt,
 )
 from mcp_servers.risk_math_mcp.monte_carlo import replay_historical, bootstrap_monte_carlo
 
 logger = logging.getLogger("agents.daily_audit_graph")
+
+DEFAULT_RECURSION_LIMIT = 25
 
 # Mandatory Confirmation Footer verbatim string
 MANDATORY_FOOTER = (
@@ -576,8 +581,8 @@ async def scanner_node(state: DailyAuditState) -> Dict[str, Any]:
     """
     if state.get("is_market_holiday") or state.get("session_status") in ("MARKET_CLOSED_SKIP", "AWAITING_USER_ONBOARDING"):
         return {}
-    # 1. Prompt Assembly Verification
-    _ = assemble_scanner_prompt()
+    # 1. Progressive Skill Index Assembly (metadata-only; full SKILL.md loaded on demand)
+    _ = assemble_progressive_prompt_for_node("scanner")
 
     # 2. Market Regime Classification
     market_regime = state.get("market_regime")
@@ -676,8 +681,8 @@ async def risk_critic_node(state: DailyAuditState) -> Dict[str, Any]:
     """
     if state.get("is_market_holiday") or state.get("session_status") in ("MARKET_CLOSED_SKIP", "AWAITING_USER_ONBOARDING"):
         return {}
-    # 1. System Prompt Assembly Verification
-    _ = assemble_risk_critic_prompt()
+    # 1. Progressive Skill Index Assembly (metadata-only; full SKILL.md loaded on demand)
+    _ = assemble_progressive_prompt_for_node("risk_critic")
 
     # 2. Portfolio Equity Base for Sizing
     cash = float(state.get("cash_state", {}).get("liquid_cash", 0.0))
@@ -1023,6 +1028,91 @@ async def live_ticket_agent_node(state: DailyAuditState) -> Dict[str, Any]:
 # Core Node 6: self_audit
 # ---------------------------------------------------------------------------
 
+_SECTION_H_SYSTEM_PROMPT = """You are the Quant Agent Platform Post-Close Self-Audit Strategist.
+Write a concise, grounded Section H executive narrative & strategy learning commentary (3-5 bullet points)
+based STRICTLY on the deterministic audit state JSON provided.
+
+Mandatory Rules:
+1. NEVER compute, estimate, or invent any numbers, P&L figures, percentages, scores, or dates. Only reference exact values present in the provided JSON.
+2. When referencing FII/DII flows, promoter pledges, corporate actions, or governance flags, cite both `source_url` and `content_sha256` if present in the JSON; if missing, mark as `UNVERIFIED`.
+3. Focus on: setup execution discipline, why setups were approved/rejected, stop-loss/risk posture, and concrete strategy rule takeaways (v1.0-v1.3).
+4. Do NOT output any closing confirmation question; the verbatim footer is appended deterministically."""
+
+
+def _extract_verified_citations(state: DailyAuditState) -> List[Dict[str, str]]:
+    """Collect grounded source_url + content_sha256 citations from deterministic state."""
+    citations: List[Dict[str, str]] = []
+    for bucket_name in ("fii_dii_flows", "promoter_snapshots", "corporate_actions", "governance_flags"):
+        for item in state.get(bucket_name) or []:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("source_url") or "").strip()
+            sha = str(item.get("content_sha256") or "").strip()
+            if url and len(sha) == 64:
+                citations.append({
+                    "category": bucket_name,
+                    "symbol": str(item.get("symbol") or item.get("ticker") or "MARKET"),
+                    "source_url": url,
+                    "content_sha256": sha,
+                })
+    return citations
+
+
+async def _synthesize_section_h_narrative(
+    state: DailyAuditState,
+    *,
+    run_date: str,
+    run_id: str,
+    real_portfolio_val: float,
+    daily_pnl: float,
+    daily_pnl_pct: float,
+    paper_portfolio_val: float,
+    paper_daily_pnl: float,
+    paper_daily_pnl_pct: float,
+    avg_score: float,
+    quality_scores: List[Dict[str, Any]],
+    hard_stop_breaches: List[Dict[str, Any]],
+) -> Optional[str]:
+    """Invoke Gemini audit LLM when GEMINI_API_KEY is configured and session is COMPLETED."""
+    if not os.environ.get("GEMINI_API_KEY", "").strip():
+        return None
+    grounded_payload = {
+        "run_date": run_date,
+        "run_id": run_id,
+        "market_regime": state.get("market_regime") or {},
+        "portfolio_decision": state.get("portfolio_decision", "NO TRADE / HOLD CASH"),
+        "real_portfolio_val": real_portfolio_val,
+        "daily_pnl": daily_pnl,
+        "daily_pnl_pct": daily_pnl_pct,
+        "paper_portfolio_val": paper_portfolio_val,
+        "paper_daily_pnl": paper_daily_pnl,
+        "paper_daily_pnl_pct": paper_daily_pnl_pct,
+        "average_trade_quality_score": avg_score,
+        "trade_quality_scores": quality_scores,
+        "hard_stop_breaches": hard_stop_breaches,
+        "correlation_alerts": state.get("correlation_alerts") or [],
+        "verified_citations": _extract_verified_citations(state),
+    }
+    try:
+        response = await invoke_audit_llm_with_fallback([
+            SystemMessage(content=_SECTION_H_SYSTEM_PROMPT),
+            HumanMessage(content=json.dumps(grounded_payload, default=str)),
+        ])
+        content = getattr(response, "content", response)
+        if isinstance(content, list):
+            parts = [
+                str(block.get("text", "") if isinstance(block, dict) else block)
+                for block in content
+            ]
+            text = "\n".join(p for p in parts if p).strip()
+        else:
+            text = str(content or "").strip()
+        return text or None
+    except Exception as exc:
+        logger.warning("Section H LLM synthesis skipped due to error: %s", exc)
+        return None
+
+
 async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
     """
     Node 6: Post-close synthesis:
@@ -1290,6 +1380,25 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
     if session_status == "AWAITING_USER_ONBOARDING":
         onboarding_banner = "\n> [!IMPORTANT]\n> **Awaiting User Onboarding:** Portfolio is uninitialized. Complete Day-0 onboarding via `/api/onboarding/import` or the Onboarding Wizard to begin automated daily audits.\n"
 
+    section_h_narrative = ""
+    if session_status == "COMPLETED" and os.environ.get("GEMINI_API_KEY", "").strip():
+        synthesized = await _synthesize_section_h_narrative(
+            state,
+            run_date=run_date,
+            run_id=run_id,
+            real_portfolio_val=real_portfolio_val,
+            daily_pnl=daily_pnl,
+            daily_pnl_pct=daily_pnl_pct,
+            paper_portfolio_val=paper_portfolio_val,
+            paper_daily_pnl=paper_daily_pnl,
+            paper_daily_pnl_pct=paper_daily_pnl_pct,
+            avg_score=avg_score,
+            quality_scores=quality_scores,
+            hard_stop_breaches=hard_stop_breaches,
+        )
+        if synthesized:
+            section_h_narrative = f"\n### 3. Executive Narrative & Strategy Learning\n{synthesized}"
+
     # Render standardized Sections A-J markdown
     report_lines = [
         "# Daily Post-Close Audit & Strategy Report",
@@ -1384,6 +1493,7 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
         rej_scoring_text,
         "",
         f"- **Average Trade Quality Score:** {avg_score:.1f} / 100",
+        section_h_narrative,
         "",
         "---",
         "",
@@ -1490,9 +1600,16 @@ def build_daily_audit_graph() -> StateGraph:
     workflow.add_node("live_ticket_agent", live_ticket_agent_node)
     workflow.add_node("self_audit", self_audit_node)
 
-    # 2. Register Transitions (Linear Graph with node-level holiday skip)
+    # 2. Register Transitions (conditional holiday/onboarding bypass + linear audit pipeline)
     workflow.add_edge(START, "reconciler")
-    workflow.add_edge("reconciler", "scanner")
+    workflow.add_conditional_edges(
+        "reconciler",
+        route_after_reconciler,
+        {
+            "self_audit": "self_audit",
+            "scanner": "scanner",
+        },
+    )
     workflow.add_edge("scanner", "risk_critic")
     workflow.add_edge("risk_critic", "paper_executor")
     workflow.add_edge("paper_executor", "live_ticket_agent")
@@ -1526,6 +1643,7 @@ async def get_compiled_daily_audit_graph(
 
 __all__ = [
     "DailyAuditState",
+    "DEFAULT_RECURSION_LIMIT",
     "MANDATORY_FOOTER",
     "DEFAULT_STRATEGY_RULES",
     "is_nse_market_holiday",

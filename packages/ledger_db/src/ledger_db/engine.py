@@ -42,6 +42,10 @@ def load_env_files() -> None:
         saved_test_url = os.environ.get("TEST_DATABASE_URL")
         saved_db_url = os.environ.get("DATABASE_URL")
         is_test = bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        saved_test_env = {
+            key: os.environ.get(key)
+            for key in ("GEMINI_API_KEY", "INTAKE_LLM_MODEL", "AUDIT_LLM_MODEL")
+        } if is_test else {}
 
         search_dirs = [
             Path.cwd(),
@@ -66,6 +70,11 @@ def load_env_files() -> None:
                 os.environ["DATABASE_URL"] = saved_test_url
             elif saved_db_url:
                 os.environ["DATABASE_URL"] = saved_db_url
+            for key, val in saved_test_env.items():
+                if val is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = val
     except ImportError:
         pass
 

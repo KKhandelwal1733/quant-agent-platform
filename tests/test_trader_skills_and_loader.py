@@ -7,7 +7,10 @@ from agents.skill_loader import (
     NODE_SKILL_MAPPING,
     LoadedSkill,
     SkillMetadata,
+    assemble_progressive_prompt_for_node,
     assemble_prompt_for_node,
+    create_skill_loader_tool,
+    get_skill_index_for_node,
     get_skills_for_node,
     list_available_skills,
     load_skill,
@@ -205,3 +208,32 @@ def test_skill_loader_error_handling():
         # Directly test the check in load_skill
         if loaded.name != "different_dir_name":
             raise ValueError("Skill frontmatter name does not match directory name")
+
+
+def test_progressive_skill_loading_and_langchain_skills_installed():
+    """Verify progressive disclosure index, on-demand @tool loader, and official LangChain skills."""
+    for skill_name in (
+        "langchain-agent-experiments",
+        "langchain-agent-monitoring",
+        "langchain-agent-tracing",
+        "langchain-build-agent",
+        "langchain-eval-engineering",
+        "langchain-managed-deep-agents",
+    ):
+        assert (SKILLS_DIR / skill_name / "SKILL.md").is_file(), f"Missing official skill: {skill_name}"
+
+    license_content = (WORKSPACE_ROOT / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
+    assert "langchain-ai/langchain-skills" in license_content
+
+    index = get_skill_index_for_node("scanner")
+    assert len(index) == len(NODE_SKILL_MAPPING["scanner"])
+    progressive_prompt = assemble_progressive_prompt_for_node("scanner", base_prompt="Base Scanner")
+    full_prompt = assemble_prompt_for_node("scanner", base_prompt="Base Scanner")
+    assert len(progressive_prompt) < len(full_prompt)
+    assert "load_skill_instructions" in progressive_prompt
+
+    tool_fn = create_skill_loader_tool(allowed_skills=["trader-scanner"])
+    loaded_body = tool_fn.invoke({"skill_name": "trader-scanner"})
+    assert "### Skill: `trader-scanner`" in loaded_body
+    denied = tool_fn.invoke({"skill_name": "trader-risk"})
+    assert "not authorized" in denied.lower()
