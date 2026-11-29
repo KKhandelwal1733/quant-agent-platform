@@ -1,5 +1,7 @@
-import React from 'react';
-import { Activity, ShieldCheck, Database, FileSpreadsheet, Bot, UploadCloud, TrendingUp, BookOpen } from 'lucide-react';
+import React, { useState } from 'react';
+import { Activity, ShieldCheck, Database, FileSpreadsheet, Bot, UploadCloud, TrendingUp, BookOpen, Clock } from 'lucide-react';
+import { apiUrl } from '../lib/api';
+import { AuditScheduleControl } from './AuditScheduleControl';
 
 interface NavbarProps {
   activeTab: string;
@@ -12,10 +14,11 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   activeTab,
   setActiveTab,
-  niftyLevel = 24200.0,
-  niftyChange = 0.45,
+  niftyLevel = 0.0,
+  niftyChange = 0.0,
   onboardingComplete,
 }) => {
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const tabs = [
     { id: 'scorecard', label: 'Scorecard & Flows', icon: Activity },
     { id: 'holdings', label: 'Holdings & Stop Matrix', icon: ShieldCheck },
@@ -73,10 +76,23 @@ export const Navbar: React.FC<NavbarProps> = ({
           })}
         </nav>
 
-        {/* Excel Export Direct Action */}
-        <div className="flex items-center gap-2">
+        {/* Schedule Settings & Excel Export */}
+        <div className="flex items-center gap-2 relative">
+          <button
+            onClick={() => setScheduleOpen((v) => !v)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-mono bg-slate-800/80 text-cyan-300 border border-slate-700 hover:bg-slate-700/80 transition-colors"
+            title="Configure daily IST post-close audit schedule"
+          >
+            <Clock size={14} />
+            <span className="hidden md:inline">Audit Schedule</span>
+          </button>
+          {scheduleOpen && (
+            <div className="absolute right-0 top-10 z-50">
+              <AuditScheduleControl onClose={() => setScheduleOpen(false)} />
+            </div>
+          )}
           <a
-            href="/api/export/excel"
+            href={apiUrl('/api/export/excel')}
             download="quant_platform_export.xlsx"
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-mono bg-emerald-950/60 text-emerald-400 border border-emerald-800/60 hover:bg-emerald-900/40 transition-colors"
             title="Download full 11-tab audit spreadsheet"

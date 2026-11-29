@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import Papa from 'papaparse';
 import { UploadCloud, CheckCircle, Plus, Trash2, ArrowRight } from 'lucide-react';
+import { apiUrl } from '../lib/api';
 
 interface OnboardingWizardProps {
   onSuccess: () => void;
@@ -14,17 +15,15 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onSuccess })
   const [importResult, setImportResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Editable Grid State
+  // Editable Grid State (starts empty; populated by user onboarding)
   const [gridHoldings, setGridHoldings] = useState([
-    { symbol: 'RELIANCE', quantity: 20, average_price: 2800.0, current_price: 2710.0, hard_stop_price: 2740.0, sector: 'Energy' },
-    { symbol: 'TCS', quantity: 15, average_price: 3700.0, current_price: 3820.0, hard_stop_price: 3620.0, sector: 'IT' },
-    { symbol: 'HDFCBANK', quantity: 40, average_price: 1650.0, current_price: 1740.0, hard_stop_price: 1600.0, sector: 'BFSI' },
+    { symbol: '', quantity: 0, average_price: 0, current_price: 0, hard_stop_price: 0, sector: 'GENERAL' },
   ]);
-  const [liquidCash, setLiquidCash] = useState(5200.0);
+  const [liquidCash, setLiquidCash] = useState(0.0);
   const [paperCash, setPaperCash] = useState(100000.0);
 
   // Natural language setup
-  const [nlText, setNlText] = useState('I hold 20 RELIANCE at 2800 with 2740 stop, 15 TCS at 3700 with 3620 stop, 40 HDFCBANK at 1650 with 1600 stop, and have ₹5,200 cash.');
+  const [nlText, setNlText] = useState('');
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -51,23 +50,40 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onSuccess })
 
     try {
       let res;
-      if (mode === 'csv' && csvFile) {
+      if (mode === 'csv') {
+        if (!csvFile) {
+          throw new Error('Please select a CSV file to upload.');
+        }
         const formData = new FormData();
         formData.append('file', csvFile);
-        res = await fetch('/api/onboarding/import', {
+        res = await fetch(apiUrl('/api/onboarding/import'), {
           method: 'POST',
           body: formData,
         });
-      } else {
-        // Send structured payload
+      } else if (mode === 'natural') {
+        if (!nlText.trim()) {
+          throw new Error('Please enter your Day-0 portfolio setup in natural language.');
+        }
         const payload = {
-          holdings: gridHoldings,
+          natural_language: nlText.trim(),
+          paper_cash: { available_cash: paperCash },
+        };
+        res = await fetch(apiUrl('/api/onboarding/import'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } else {
+        // Send structured payload (filter out blank rows)
+        const cleanHoldings = gridHoldings.filter((h) => h.symbol.trim().length > 0 && h.quantity > 0);
+        const payload = {
+          holdings: cleanHoldings,
           cash: { liquid_cash: liquidCash, stcg_tax_reserve: 0.0 },
           paper_cash: { available_cash: paperCash },
-          watchlist: ['INFY', 'ICICIBANK', 'SBIN'],
+          watchlist: [],
           rules: [],
         };
-        res = await fetch('/api/onboarding/import', {
+        res = await fetch(apiUrl('/api/onboarding/import'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -352,6 +368,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onSuccess })
             rows={4}
             value={nlText}
             onChange={(e) => setNlText(e.target.value)}
+            placeholder="Example: I hold 10 INFY at 1500 with 1450 stop, 5 TCS at 3700 with 3550 stop, and ₹25,000 cash."
             className="w-full bg-[#131d31] border border-slate-800 rounded-lg p-3 text-slate-200 focus:outline-none focus:border-cyan-500 text-xs"
           />
           <div className="text-[11px] text-slate-400 font-sans">
@@ -363,7 +380,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onSuccess })
       {/* Submit Button */}
       <div className="flex items-center justify-between">
         <div className="text-xs text-slate-400 font-mono">
-          Target Schema: <code className="text-cyan-400">TEST_DATABASE_URL (Isolated)</code>
+          Target Schema: <code className="text-cyan-400">PostgreSQL Ledger (Live)</code>
         </div>
         <button
           onClick={handleImportSubmit}

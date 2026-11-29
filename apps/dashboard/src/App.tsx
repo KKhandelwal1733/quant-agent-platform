@@ -8,6 +8,7 @@ import { OnboardingWizard } from './components/OnboardingWizard';
 import { PaperTradingView } from './components/PaperTradingView';
 import { RecommendationsView } from './components/RecommendationsView';
 import type { LatestRunResponse } from './types';
+import { apiUrl } from './lib/api';
 import { ShieldCheck, Terminal } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -16,7 +17,7 @@ export const App: React.FC = () => {
 
   const fetchLatestRun = async () => {
     try {
-      const res = await fetch('/api/runs/latest');
+      const res = await fetch(apiUrl('/api/runs/latest'));
       if (!res.ok) {
         throw new Error(`Failed to fetch run data: HTTP ${res.status}`);
       }
@@ -50,12 +51,17 @@ export const App: React.FC = () => {
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
         
         {/* Banner Alert for Stop Breaches or Alerts */}
-        {data?.risk_matrix?.breaches_detected ? (
+        {data?.risk_matrix?.breaches_detected ? (() => {
+          const breached = (data.risk_matrix.holdings || []).filter((h) => h.status === 'STOP_BREACHED');
+          const summary = breached.length > 0
+            ? breached.map((h) => `${h.symbol} at ₹${h.current_price.toLocaleString('en-IN')}`).join(', ')
+            : `${data.risk_matrix.breaches_detected} position(s)`;
+          return (
           <div className="bg-red-950/40 border border-red-800/60 rounded-lg p-3.5 flex items-center justify-between gap-4 text-xs font-mono">
             <div className="flex items-center gap-2 text-red-300">
               <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping"></span>
               <span className="font-bold">CRITICAL RISK ALERT:</span>
-              <span>1 portfolio stop loss breached today (RELIANCE at ₹2,710.00). Square-off ticket queued for opening bell.</span>
+              <span>{data.risk_matrix.breaches_detected} portfolio stop loss breached ({summary}). Square-off ticket queued for opening bell.</span>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -72,7 +78,8 @@ export const App: React.FC = () => {
               </button>
             </div>
           </div>
-        ) : null}
+          );
+        })() : null}
 
         {/* Tab 1: Scorecard View */}
         {activeTab === 'scorecard' && data && (

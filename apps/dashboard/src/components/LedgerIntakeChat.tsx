@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Send, CheckCircle, ShieldCheck, ChevronDown, ChevronRight, Bot, User } from 'lucide-react';
 import type { IntakeChatMessage } from '../types';
+import { apiUrl } from '../lib/api';
 
 interface LedgerIntakeChatProps {
   onCommitSuccess?: () => void;
@@ -17,7 +18,7 @@ export const LedgerIntakeChat: React.FC<LedgerIntakeChatProps> = ({ onCommitSucc
   ]);
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
-  const [hmacToken, setHmacToken] = useState('quant-agent-platform-eval-secret-32ch');
+  const [hmacToken, setHmacToken] = useState('');
   const [commitStatus, setCommitStatus] = useState<string | null>(null);
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditData, setAuditData] = useState<any>(null);
@@ -39,10 +40,10 @@ export const LedgerIntakeChat: React.FC<LedgerIntakeChatProps> = ({ onCommitSucc
     setCommitStatus(null);
 
     try {
-      const res = await fetch('/api/intake/chat', {
+      const res = await fetch(apiUrl('/api/intake/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, holding_quantity_map: { SBIN: 60, MARICO: 0, RELIANCE: 20 } }),
+        body: JSON.stringify({ message: text }),
       });
 
       const data = await res.json();
@@ -84,7 +85,7 @@ export const LedgerIntakeChat: React.FC<LedgerIntakeChatProps> = ({ onCommitSucc
     setCommitStatus(null);
 
     try {
-      const res = await fetch('/api/intake/commit', {
+      const res = await fetch(apiUrl('/api/intake/commit'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -121,7 +122,7 @@ export const LedgerIntakeChat: React.FC<LedgerIntakeChatProps> = ({ onCommitSucc
 
   const fetchAuditTrace = async (batchId: string) => {
     try {
-      const res = await fetch(`/api/audit/${batchId}`);
+      const res = await fetch(apiUrl(`/api/audit/${batchId}`));
       if (res.ok) {
         const json = await res.json();
         setAuditData(json);

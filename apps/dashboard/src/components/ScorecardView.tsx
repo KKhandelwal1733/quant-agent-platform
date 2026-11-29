@@ -1,4 +1,5 @@
 import React from 'react';
+import { apiUrl } from '../lib/api';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -162,7 +163,7 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({ scorecard }) => {
           </div>
           <div className="flex items-center gap-2">
             <a
-              href="/api/export/excel"
+              href={apiUrl('/api/export/excel')}
               download="quant_platform_export.xlsx"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition shadow-md shadow-emerald-950"
             >
