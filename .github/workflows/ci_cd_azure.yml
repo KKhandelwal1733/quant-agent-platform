@@ -77,7 +77,7 @@ jobs:
           npm run build
 
   deploy-backend:
-    name: CD — Azure Container Apps (centralindia)
+    name: CD — Build & Push ACR + Update Container App
     needs: [ci-backend, ci-frontend]
     if: github.event_name != 'pull_request' && vars.AZURE_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -87,39 +87,54 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Azure Login
+      - name: Log in to Azure Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.ACR_NAME }}.azurecr.io
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build & Push Image to ACR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: true
+          tags: |
+            ${{ env.ACR_NAME }}.azurecr.io/quant-api:${{ github.sha }}
+            ${{ env.ACR_NAME }}.azurecr.io/quant-api:latest
+
+      - name: Azure Login (Optional — if AZURE_CREDENTIALS is set)
+        if: ${{ secrets.AZURE_CREDENTIALS != '' }}
         uses: azure/login@v2
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-      - name: Build & Push Image to ACR
-        run: |
-          az acr build \
-            --registry ${{ env.ACR_NAME }} \
-            --image quant-api:${{ github.sha }} \
-            --file apps/api/Dockerfile \
-            .
-
       - name: Update Azure Container App
         id: aca
         run: |
-          az containerapp update \
-            --name ${{ env.ACA_APP_NAME }} \
-            --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
-            --image ${{ env.ACR_NAME }}.azurecr.io/quant-api:${{ github.sha }} \
-            --min-replicas 0 \
-            --max-replicas 1
-          FQDN=$(az containerapp show --name ${{ env.ACA_APP_NAME }} --resource-group ${{ env.AZURE_RESOURCE_GROUP }} --query properties.configuration.ingress.fqdn -o tsv)
-          echo "url=https://${FQDN}" >> "$GITHUB_OUTPUT"
+          if [ -n "${{ secrets.AZURE_CREDENTIALS }}" ]; then
+            az containerapp update \
+              --name ${{ env.ACA_APP_NAME }} \
+              --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
+              --image ${{ env.ACR_NAME }}.azurecr.io/quant-api:${{ github.sha }} \
+              --min-replicas 0 \
+              --max-replicas 1
+            FQDN=$(az containerapp show --name ${{ env.ACA_APP_NAME }} --resource-group ${{ env.AZURE_RESOURCE_GROUP }} --query properties.configuration.ingress.fqdn -o tsv)
+            echo "url=https://${FQDN}" >> "$GITHUB_OUTPUT"
+          else
+            echo "url=${{ vars.CONTAINER_APP_URL }}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Smoke Test Backend Health
+        if: ${{ steps.aca.outputs.url != '' }}
         run: |
           curl --fail --show-error --silent --retry 3 --retry-delay 10 \
             "${{ steps.aca.outputs.url }}/api/portfolio/status"
 
   deploy-frontend:
     name: CD — Azure Static Web Apps (Free)
-    needs: [deploy-backend]
+    needs: [ci-backend, ci-frontend, deploy-backend]
     if: github.event_name != 'pull_request' && vars.AZURE_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -136,7 +151,7 @@ jobs:
       - name: Build Dashboard with Production API URL
         working-directory: apps/dashboard
         env:
-          VITE_API_BASE_URL: ${{ needs.deploy-backend.outputs.container_app_url }}
+          VITE_API_BASE_URL: ${{ needs.deploy-backend.outputs.container_app_url || vars.CONTAINER_APP_URL }}
         run: |
           npm ci
           npm run build
