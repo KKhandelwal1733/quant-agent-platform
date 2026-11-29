@@ -72,18 +72,15 @@ async def test_cors_allows_azure_static_web_apps_multi_subdomain():
     assert resp.headers.get("access-control-allow-origin") == origin
 
 
-async def test_onboarding_import_natural_language_json(monkeypatch: pytest.MonkeyPatch, tmp_path):
+async def test_onboarding_import_natural_language_requires_gemini_key(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setattr("apps.api.main.ROOT", tmp_path)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=APP), base_url="http://test") as client:
         resp = await client.post(
             "/api/onboarding/import",
             json={"natural_language": "I hold 10 INFY at 1500 with 1450 stop and ₹25,000 cash."},
         )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["status"] == "IMPORTED"
-    assert data["onboarding_complete"] is True
-    assert data["holdings_count"] == 1
+    assert resp.status_code == 503
 
 
 async def test_onboarding_import_natural_language_llm_mocked(monkeypatch: pytest.MonkeyPatch, tmp_path):

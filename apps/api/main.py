@@ -110,111 +110,65 @@ async def portfolio_status():
         }
 
 
-def _parse_natural_language_onboarding(text: str) -> Dict[str, Any]:
-    """Deterministically parse Day-0 holdings and liquid cash from natural language."""
+async def _parse_natural_language_onboarding_llm(text: str) -> Dict[str, Any]:
+    """Use Gemini (gemini-2.5-flash) to extract structured Day-0 holdings/cash from natural language."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY is required for natural language onboarding")
+
+    import httpx
+
+    prompt = (
+        "Extract the user's Day-0 Indian equity portfolio from the text below into strict JSON.\n"
+        "Rules:\n"
+        "- Do NOT perform arithmetic or invent numbers not stated by the user.\n"
+        "- Return an object with keys: holdings (list of {symbol, quantity, average_price, hard_stop_price, sector}), "
+        "liquid_cash (number), watchlist (list of ticker strings).\n"
+        "- Use uppercase NSE ticker symbols (e.g., INFY, TCS, HDFCBANK). Default sector to 'GENERAL' and hard_stop_price to 0 if not stated.\n\n"
+        f"User text:\n{text}"
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.0,
+            "responseMimeType": "application/json",
+        },
+    }
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, json=body)
+            resp.raise_for_status()
+            raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(raw_text)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LLM onboarding parser failed: {exc}") from exc
+
     holdings: list[dict[str, Any]] = []
-    # Match patterns like: "10 INFY at 1500 with 1450 stop", "20 TCS @ 3700 SL 3550", "bought 15 SBIN at 800"
-    pattern = re.compile(
-        r"(?:bought|hold|holding|own)?\s*([0-9]+)\s+([A-Za-z][A-Za-z0-9.-]{1,19})\s*(?:@|at)\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)"
-        r"(?:\s*(?:,|and)?\s*(?:with\s+)?(?:stop(?:\s*loss)?\s*(?:at)?|sl)?\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)\s*(?:stop(?:\s*loss)?|sl)?)?",
-        re.IGNORECASE,
-    )
-    reserved_words = {"CASH", "RS", "INR", "AT", "WITH", "AND", "HOLD", "BOUGHT", "HAVE", "STOP", "SL"}
-    for match in pattern.finditer(text):
-        qty_raw, sym_raw, price_raw, stop_raw = match.groups()
-        sym = sym_raw.upper()
-        if sym in reserved_words:
-            continue
-        avg_price = float(price_raw.replace(",", ""))
-        hard_stop = float(stop_raw.replace(",", "")) if stop_raw else round(avg_price * 0.95, 2)
-        holdings.append({
-            "symbol": sym,
-            "quantity": int(qty_raw),
-            "average_price": avg_price,
-            "current_price": avg_price,
-            "hard_stop_price": hard_stop,
-            "sector": "GENERAL",
-        })
-
-    liquid_cash = 0.0
-    cash_match = re.search(
-        r"(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)\s*(?:liquid\s+)?cash|"
-        r"(?:liquid\s+)?cash\s*(?:of|:|=)?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)",
-        text,
-        re.IGNORECASE,
-    )
-    if cash_match:
-        cash_val = cash_match.group(1) or cash_match.group(2)
-        if cash_val:
-            liquid_cash = float(cash_val.replace(",", ""))
-
+    for item in parsed.get("holdings", []) or []:
+        sym = str(item.get("symbol", "")).strip().upper()
+        qty = int(item.get("quantity", 0) or 0)
+        avg_p = float(item.get("average_price", 0.0) or 0.0)
+        stop_p = float(item.get("hard_stop_price", 0.0) or 0.0)
+        if sym and qty > 0:
+            holdings.append({
+                "symbol": sym,
+                "quantity": qty,
+                "average_price": avg_p,
+                "current_price": float(item.get("current_price", avg_p) or avg_p),
+                "hard_stop_price": stop_p if stop_p > 0 else round(avg_p * 0.95, 2),
+                "sector": str(item.get("sector", "GENERAL") or "GENERAL"),
+            })
+    liquid_cash = float(parsed.get("liquid_cash", 0.0) or 0.0)
+    watchlist = [str(s).strip().upper() for s in (parsed.get("watchlist", []) or []) if str(s).strip()]
     return {
         "holdings": holdings,
         "cash": {"liquid_cash": liquid_cash, "stcg_tax_reserve": 0.0},
+        "watchlist": watchlist,
+        "parser": "gemini-2.5-flash",
     }
-
-
-async def _parse_natural_language_onboarding_llm(text: str) -> Dict[str, Any]:
-    """Use Gemini (gemini-2.5-flash) to extract structured Day-0 holdings/cash from arbitrary natural language,
-    with deterministic regex fallback if GEMINI_API_KEY is unset or unavailable.
-    """
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if api_key:
-        import httpx
-
-        prompt = (
-            "Extract the user's Day-0 Indian equity portfolio from the text below into strict JSON.\n"
-            "Rules:\n"
-            "- Do NOT perform arithmetic or invent numbers not stated by the user.\n"
-            "- Return an object with keys: holdings (list of {symbol, quantity, average_price, hard_stop_price, sector}), "
-            "liquid_cash (number), watchlist (list of ticker strings).\n"
-            "- Use uppercase NSE ticker symbols (e.g., INFY, TCS, HDFCBANK). Default sector to 'GENERAL' and hard_stop_price to 0 if not stated.\n\n"
-            f"User text:\n{text}"
-        )
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-        body = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0.0,
-                "responseMimeType": "application/json",
-            },
-        }
-        try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(url, json=body)
-                resp.raise_for_status()
-                raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = json.loads(raw_text)
-                holdings: list[dict[str, Any]] = []
-                for item in parsed.get("holdings", []) or []:
-                    sym = str(item.get("symbol", "")).strip().upper()
-                    qty = int(item.get("quantity", 0) or 0)
-                    avg_p = float(item.get("average_price", 0.0) or 0.0)
-                    stop_p = float(item.get("hard_stop_price", 0.0) or 0.0)
-                    if sym and qty > 0:
-                        holdings.append({
-                            "symbol": sym,
-                            "quantity": qty,
-                            "average_price": avg_p,
-                            "current_price": float(item.get("current_price", avg_p) or avg_p),
-                            "hard_stop_price": stop_p if stop_p > 0 else round(avg_p * 0.95, 2),
-                            "sector": str(item.get("sector", "GENERAL") or "GENERAL"),
-                        })
-                liquid_cash = float(parsed.get("liquid_cash", 0.0) or 0.0)
-                watchlist = [str(s).strip().upper() for s in (parsed.get("watchlist", []) or []) if str(s).strip()]
-                if holdings or liquid_cash > 0 or watchlist:
-                    return {
-                        "holdings": holdings,
-                        "cash": {"liquid_cash": liquid_cash, "stcg_tax_reserve": 0.0},
-                        "watchlist": watchlist,
-                        "parser": "gemini-2.5-flash",
-                    }
-        except Exception:
-            pass
-
-    fallback = _parse_natural_language_onboarding(text)
-    fallback["parser"] = "regex-fallback"
-    return fallback
 
 
 @APP.post("/api/onboarding/import")
