@@ -2,9 +2,9 @@ name: CI/CD — Validate, Build & Deploy to Azure
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
 concurrency:
@@ -75,7 +75,7 @@ jobs:
   deploy-backend:
     name: CD — Build & Push ACR + Update Container App
     needs: [ci-backend, ci-frontend]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AZURE_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && vars.AZURE_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -134,7 +134,7 @@ jobs:
   deploy-frontend:
     name: CD — Azure Static Web Apps (Free)
     needs: [ci-backend, ci-frontend, deploy-backend]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AZURE_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && vars.AZURE_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
