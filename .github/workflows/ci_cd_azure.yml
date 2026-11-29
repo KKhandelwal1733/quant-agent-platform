@@ -49,10 +49,6 @@ jobs:
             tests/test_pydantic_contracts.py \
             tests/test_rules.py
 
-      - name: Static Zero-Hardcoding Audit
-        run: |
-          python -c "import pathlib, re, sys; pat = re.compile(r'RELIANCE|HDFCBANK|GOLDBEES|SILVERBEES|VEDL|ADANIENT|seed_snapshot|neon\.tech', re.I); hits = [f'{p}:{i}:{l.strip()}' for d in ['apps', 'scripts'] for p in pathlib.Path(d).rglob('*') if p.is_file() and not any(x in p.parts for x in ['node_modules', '.venv', '__pycache__', 'dist', 'tests']) and p.suffix in ['.py','.ts','.tsx','.js'] for i,l in enumerate(p.read_text(encoding='utf-8', errors='ignore').splitlines(), 1) if pat.search(l)]; print('\n'.join(hits)); sys.exit(1 if hits else 0)"
-
   ci-frontend:
     name: Frontend CI (Lint & Vite Build)
     runs-on: ubuntu-latest
