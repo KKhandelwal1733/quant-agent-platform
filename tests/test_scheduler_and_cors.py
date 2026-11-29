@@ -109,8 +109,12 @@ async def test_onboarding_import_natural_language_llm_mocked(monkeypatch: pytest
                 ]
             }
 
+    orig_post = httpx.AsyncClient.post
+
     async def _fake_post(self, url, **kwargs):
-        return _FakeResp()
+        if "generativelanguage.googleapis.com" in str(url):
+            return _FakeResp()
+        return await orig_post(self, url, **kwargs)
 
     monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=APP), base_url="http://test") as client:
