@@ -84,3 +84,41 @@ async def test_onboarding_import_natural_language_json(monkeypatch: pytest.Monke
     assert data["status"] == "IMPORTED"
     assert data["onboarding_complete"] is True
     assert data["holdings_count"] == 1
+
+
+async def test_onboarding_import_natural_language_llm_mocked(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    monkeypatch.setattr("apps.api.main.ROOT", tmp_path)
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
+
+    class _FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": '{"holdings":[{"symbol":"TCS","quantity":5,"average_price":3700,"hard_stop_price":3550,"sector":"IT"}],"liquid_cash":15000,"watchlist":["INFY"]}'
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    async def _fake_post(self, url, **kwargs):
+        return _FakeResp()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=APP), base_url="http://test") as client:
+        resp = await client.post(
+            "/api/onboarding/import",
+            json={"natural_language": "I own five shares of TCS bought around 3700, stop 3550, plus 15k cash"},
+        )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "IMPORTED"
+    assert data["holdings_count"] == 1

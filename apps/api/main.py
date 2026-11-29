@@ -154,6 +154,69 @@ def _parse_natural_language_onboarding(text: str) -> Dict[str, Any]:
     }
 
 
+async def _parse_natural_language_onboarding_llm(text: str) -> Dict[str, Any]:
+    """Use Gemini (gemini-2.5-flash) to extract structured Day-0 holdings/cash from arbitrary natural language,
+    with deterministic regex fallback if GEMINI_API_KEY is unset or unavailable.
+    """
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if api_key:
+        import httpx
+
+        prompt = (
+            "Extract the user's Day-0 Indian equity portfolio from the text below into strict JSON.\n"
+            "Rules:\n"
+            "- Do NOT perform arithmetic or invent numbers not stated by the user.\n"
+            "- Return an object with keys: holdings (list of {symbol, quantity, average_price, hard_stop_price, sector}), "
+            "liquid_cash (number), watchlist (list of ticker strings).\n"
+            "- Use uppercase NSE ticker symbols (e.g., INFY, TCS, HDFCBANK). Default sector to 'GENERAL' and hard_stop_price to 0 if not stated.\n\n"
+            f"User text:\n{text}"
+        )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+        body = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.0,
+                "responseMimeType": "application/json",
+            },
+        }
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(url, json=body)
+                resp.raise_for_status()
+                raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(raw_text)
+                holdings: list[dict[str, Any]] = []
+                for item in parsed.get("holdings", []) or []:
+                    sym = str(item.get("symbol", "")).strip().upper()
+                    qty = int(item.get("quantity", 0) or 0)
+                    avg_p = float(item.get("average_price", 0.0) or 0.0)
+                    stop_p = float(item.get("hard_stop_price", 0.0) or 0.0)
+                    if sym and qty > 0:
+                        holdings.append({
+                            "symbol": sym,
+                            "quantity": qty,
+                            "average_price": avg_p,
+                            "current_price": float(item.get("current_price", avg_p) or avg_p),
+                            "hard_stop_price": stop_p if stop_p > 0 else round(avg_p * 0.95, 2),
+                            "sector": str(item.get("sector", "GENERAL") or "GENERAL"),
+                        })
+                liquid_cash = float(parsed.get("liquid_cash", 0.0) or 0.0)
+                watchlist = [str(s).strip().upper() for s in (parsed.get("watchlist", []) or []) if str(s).strip()]
+                if holdings or liquid_cash > 0 or watchlist:
+                    return {
+                        "holdings": holdings,
+                        "cash": {"liquid_cash": liquid_cash, "stcg_tax_reserve": 0.0},
+                        "watchlist": watchlist,
+                        "parser": "gemini-2.5-flash",
+                    }
+        except Exception:
+            pass
+
+    fallback = _parse_natural_language_onboarding(text)
+    fallback["parser"] = "regex-fallback"
+    return fallback
+
+
 @APP.post("/api/onboarding/import")
 async def onboarding_import(request: Request):
     imported: Dict[str, Any] = {}
@@ -184,7 +247,7 @@ async def onboarding_import(request: Request):
 
     nl_text = str(imported.get("natural_language", "") or "").strip()
     if nl_text and not imported.get("holdings"):
-        parsed_nl = _parse_natural_language_onboarding(nl_text)
+        parsed_nl = await _parse_natural_language_onboarding_llm(nl_text)
         if not parsed_nl["holdings"] and float(parsed_nl["cash"]["liquid_cash"]) <= 0:
             raise HTTPException(
                 status_code=400,
@@ -193,6 +256,8 @@ async def onboarding_import(request: Request):
         imported["holdings"] = parsed_nl["holdings"]
         if not imported.get("cash"):
             imported["cash"] = parsed_nl["cash"]
+        if not imported.get("watchlist") and parsed_nl.get("watchlist"):
+            imported["watchlist"] = parsed_nl["watchlist"]
 
     holdings = imported.get("holdings", [])
     cash = imported.get("cash", {"liquid_cash": 0.0, "stcg_tax_reserve": 0.0})
