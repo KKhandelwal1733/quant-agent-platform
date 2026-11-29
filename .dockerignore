@@ -1,0 +1,17 @@
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+node_modules
+apps/dashboard/node_modules
+apps/dashboard/dist
+.env
+.env.*
+!.env.local.example
+artifacts/runs/*
+artifacts/audit_logs/*
+artifacts/onboarding/*
+tests/
+evals/
