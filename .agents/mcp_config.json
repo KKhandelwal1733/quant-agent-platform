@@ -13,7 +13,9 @@
         "get_eod_ohlcv",
         "compute_technicals",
         "scan_setups",
-        "get_market_regime"
+        "discover_nse_opportunities",
+        "get_market_regime",
+        "sync_exchange_holidays"
       ]
     },
     "filings_news_mcp": {
@@ -26,6 +28,7 @@
       "lazy": true,
       "enabledTools": [
         "get_quarterly_fundamentals",
+        "get_governance_and_surveillance",
         "fetch_corporate_actions",
         "screen_fundamentals"
       ]
@@ -67,7 +70,10 @@
         "execute_paper_order",
         "settle_queued_paper_orders",
         "commit_execution_batch",
-        "record_daily_run_artifacts"
+        "record_daily_run_artifacts",
+        "get_exchange_holidays",
+        "upsert_exchange_holidays",
+        "sync_exchange_holidays"
       ],
       "toolConfiguration": {
         "get_portfolio_snapshot": {
