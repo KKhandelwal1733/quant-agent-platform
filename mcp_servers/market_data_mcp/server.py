@@ -39,7 +39,7 @@ except ImportError:
             pass
 
 from . import cache as _cache
-from . import market_regime, scanners, technicals
+from . import amfi_discovery, market_regime, scanners, technicals
 
 mcp = FastMCP("market_data_mcp")
 
@@ -134,6 +134,80 @@ def get_eod_ohlcv(tickers: list[str], exchange: str = "NSE") -> list[dict]:
             record["content_sha256"] = _calc_sha256(record)
             results.append(record)
     return results
+
+
+@mcp.tool()
+def discover_nse_opportunities(
+    universe: list[str] | None = None,
+    large_target: int = 10,
+    mid_target: int = 15,
+    small_target: int = 20,
+    min_sectors: int = 8,
+) -> dict[str, Any]:
+    """
+    AMFI market-cap stratified NSE-wide opportunity discovery across 4 engines:
+    - Fundamental Growth
+    - Technical Breakouts
+    - Emerging Leaders
+    - Mean Reversion
+
+    Scores every candidate on the 100-point rubric:
+    fundamental_20 + earnings_15 + technical_20 + relative_strength_15 +
+    volume_delivery_10 + sector_momentum_10 + risk_liquidity_10.
+    """
+    target_universe = universe if universe else list(amfi_discovery.NSE_AMFI_UNIVERSE.keys())
+    benchmark_df = _fetch_history("^NSEI", period="1y")
+
+    all_candidates: list[dict[str, Any]] = []
+    for ticker in target_universe:
+        sym = _format_ticker(ticker, "NSE")
+        df = _fetch_history(sym, period="1y")
+        if df.empty or len(df) < 20:
+            continue
+        scored = amfi_discovery.score_candidate(
+            symbol=ticker,
+            df=df,
+            benchmark_df=benchmark_df,
+        )
+        all_candidates.append(scored)
+
+    all_candidates.sort(key=lambda x: x["total_score"], reverse=True)
+
+    large_caps = [c for c in all_candidates if c["cap_category"] == "LARGE_CAP"][:large_target]
+    mid_caps = [c for c in all_candidates if c["cap_category"] == "MID_CAP"][:mid_target]
+    small_caps = [c for c in all_candidates if c["cap_category"] == "SMALL_CAP"][:small_target]
+
+    engines: dict[str, list[dict[str, Any]]] = {
+        eng: [c for c in all_candidates if c["engine"] == eng]
+        for eng in amfi_discovery.DISCOVERY_ENGINES
+    }
+    sectors_covered = sorted({c["sector"] for c in (large_caps + mid_caps + small_caps) if c.get("sector")})
+    targets_met = (
+        len(large_caps) >= large_target
+        and len(mid_caps) >= mid_target
+        and len(small_caps) >= small_target
+        and len(sectors_covered) >= min_sectors
+    )
+
+    payload = {
+        "large_cap_candidates": large_caps,
+        "mid_cap_candidates": mid_caps,
+        "small_cap_candidates": small_caps,
+        "all_candidates": all_candidates,
+        "engines": engines,
+        "sectors_covered": sectors_covered,
+        "sector_count": len(sectors_covered),
+        "targets": {
+            "large_target": large_target,
+            "mid_target": mid_target,
+            "small_target": small_target,
+            "min_sectors": min_sectors,
+            "targets_met": targets_met,
+        },
+        "source_url": amfi_discovery.AMFI_SOURCE_URL,
+    }
+    payload["content_sha256"] = _calc_sha256(payload)
+    return payload
 
 
 @mcp.tool()
@@ -287,6 +361,80 @@ def scan_setups(universe: list[str], ruleset_version: str = "v1.0") -> list[dict
         results.append(rec4)
 
     return results
+
+
+@mcp.tool()
+def discover_nse_opportunities(
+    universe: list[str] | None = None,
+    large_target: int = 10,
+    mid_target: int = 15,
+    small_target: int = 20,
+    min_sectors: int = 8,
+) -> dict[str, Any]:
+    """
+    AMFI market-cap stratified NSE-wide opportunity discovery across 4 engines:
+    - Fundamental Growth
+    - Technical Breakouts
+    - Emerging Leaders
+    - Mean Reversion
+
+    Scores every candidate on the 100-point rubric:
+    fundamental_20 + earnings_15 + technical_20 + relative_strength_15 +
+    volume_delivery_10 + sector_momentum_10 + risk_liquidity_10.
+    """
+    target_universe = universe if universe else list(amfi_discovery.NSE_AMFI_UNIVERSE.keys())
+    benchmark_df = _fetch_history("^NSEI", period="1y")
+
+    all_candidates: list[dict[str, Any]] = []
+    for ticker in target_universe:
+        sym = _format_ticker(ticker, "NSE")
+        df = _fetch_history(sym, period="1y")
+        if df.empty or len(df) < 20:
+            continue
+        scored = amfi_discovery.score_candidate(
+            symbol=ticker,
+            df=df,
+            benchmark_df=benchmark_df,
+        )
+        all_candidates.append(scored)
+
+    all_candidates.sort(key=lambda x: x["total_score"], reverse=True)
+
+    large_caps = [c for c in all_candidates if c["cap_category"] == "LARGE_CAP"][:large_target]
+    mid_caps = [c for c in all_candidates if c["cap_category"] == "MID_CAP"][:mid_target]
+    small_caps = [c for c in all_candidates if c["cap_category"] == "SMALL_CAP"][:small_target]
+
+    engines: dict[str, list[dict[str, Any]]] = {
+        eng: [c for c in all_candidates if c["engine"] == eng]
+        for eng in amfi_discovery.DISCOVERY_ENGINES
+    }
+    sectors_covered = sorted({c["sector"] for c in (large_caps + mid_caps + small_caps) if c.get("sector")})
+    targets_met = (
+        len(large_caps) >= large_target
+        and len(mid_caps) >= mid_target
+        and len(small_caps) >= small_target
+        and len(sectors_covered) >= min_sectors
+    )
+
+    payload = {
+        "large_cap_candidates": large_caps,
+        "mid_cap_candidates": mid_caps,
+        "small_cap_candidates": small_caps,
+        "all_candidates": all_candidates,
+        "engines": engines,
+        "sectors_covered": sectors_covered,
+        "sector_count": len(sectors_covered),
+        "targets": {
+            "large_target": large_target,
+            "mid_target": mid_target,
+            "small_target": small_target,
+            "min_sectors": min_sectors,
+            "targets_met": targets_met,
+        },
+        "source_url": amfi_discovery.AMFI_SOURCE_URL,
+    }
+    payload["content_sha256"] = _calc_sha256(payload)
+    return payload
 
 
 @mcp.tool()

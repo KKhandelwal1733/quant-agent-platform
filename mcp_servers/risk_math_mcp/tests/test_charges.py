@@ -68,3 +68,25 @@ def test_invalid_charges_inputs():
         calculate_charges(side="BUY", qty=0, price=100.0)
     with pytest.raises(ValueError):
         calculate_charges(side="BUY", qty=10, price=-50.0)
+
+
+
+def test_charges_with_slippage_and_stateless_invariant():
+    """Verify slippage_bps/slippage_inr calculation and that risk_math_mcp has zero DB imports."""
+    import pathlib
+
+    buy_slip = calculate_charges(side="BUY", qty=100, price=1000.0, slippage_bps=10.0)
+    assert buy_slip["slippage_bps"] == 10.0
+    assert buy_slip["slippage_inr"] == 100.0
+    assert buy_slip["net_amount"] == round(buy_slip["turnover"] + buy_slip["total_charges"] + 100.0, 2)
+
+    sell_slip = calculate_charges(side="SELL", qty=100, price=1000.0, slippage_bps=10.0)
+    assert sell_slip["slippage_inr"] == 100.0
+    assert sell_slip["net_amount"] == round(sell_slip["turnover"] - sell_slip["total_charges"] - 100.0, 2)
+
+    # Statelessness check
+    risk_dir = pathlib.Path(__file__).resolve().parents[1]
+    for py_file in risk_dir.glob("*.py"):
+        content = py_file.read_text(encoding="utf-8")
+        assert "DATABASE_URL" not in content, f"DATABASE_URL found in {py_file.name}"
+        assert "ledger_db" not in content, f"ledger_db import found in {py_file.name}"

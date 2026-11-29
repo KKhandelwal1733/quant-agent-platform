@@ -1,11 +1,15 @@
 from contracts.models.pydantic_models import (
+    AmfiCapCategory,
     BracketTicket,
+    CandidateScore,
     CandidateSetup,
+    CorporateActionAdjustment,
     CorrelationAlert,
     DailyAuditReport,
     ExchangeHoliday,
     ExecutionState,
     FiiDiiFlow,
+    GovernanceFlags,
     GttOrder,
     GttStatus,
     HistoricalReplay60d,
@@ -51,6 +55,10 @@ from contracts.models.db_models import (
 
 __all__ = [
     # Pydantic v2
+    "AmfiCapCategory",
+    "CandidateScore",
+    "CorporateActionAdjustment",
+    "GovernanceFlags",
     "Holding",
     "GttOrder",
     "GttStatus",

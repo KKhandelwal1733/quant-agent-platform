@@ -72,6 +72,7 @@ async def upsert_cash_state(
             row = CashAndTaxState(
                 portfolio_id=pid,
                 liquid_cash=float(data.get("liquid_cash", 0.0)),
+                reserved_cash=float(data.get("reserved_cash", 0.0)),
                 stcg_tax_reserve=float(data.get("stcg_tax_reserve", 0.0)),
                 total_equity=float(data.get("total_equity", data.get("liquid_cash", 0.0))),
                 last_synced_at=now,
@@ -79,6 +80,7 @@ async def upsert_cash_state(
             session.add(row)
         else:
             row.liquid_cash = float(data.get("liquid_cash", row.liquid_cash))
+            row.reserved_cash = float(data.get("reserved_cash", row.reserved_cash))
             row.stcg_tax_reserve = float(data.get("stcg_tax_reserve", row.stcg_tax_reserve))
             row.total_equity = float(data.get("total_equity", row.total_equity))
             row.last_synced_at = now
@@ -98,12 +100,14 @@ async def upsert_paper_cash_state(
             row = PaperCashState(
                 portfolio_id=pid,
                 available_cash=float(data.get("available_cash", 100000.0)),
+                reserved_cash=float(data.get("reserved_cash", 0.0)),
                 total_paper_equity=float(data.get("total_paper_equity", data.get("available_cash", 100000.0))),
                 last_synced_at=now,
             )
             session.add(row)
         else:
             row.available_cash = float(data.get("available_cash", row.available_cash))
+            row.reserved_cash = float(data.get("reserved_cash", row.reserved_cash))
             row.total_paper_equity = float(data.get("total_paper_equity", row.total_paper_equity))
             row.last_synced_at = now
         await session.flush()
@@ -113,6 +117,26 @@ async def upsert_paper_cash_state(
 # ---------------------------------------------------------------------------
 # 2. Update cash balance (SELECT … FOR UPDATE)
 # ---------------------------------------------------------------------------
+
+
+async def reserve_paper_cash(
+    session: AsyncSession, portfolio_id: str, amount: float
+) -> PaperCashState | None:
+    """Reserve cash for a queued paper BUY order without deducting total equity."""
+    async with session.begin_nested():
+        stmt = (
+            select(PaperCashState)
+            .where(PaperCashState.portfolio_id == portfolio_id)
+            .with_for_update()
+        )
+        res = await session.execute(stmt)
+        row = res.scalar_one_or_none()
+        if row is None:
+            return None
+        row.reserved_cash = max(0.0, float(row.reserved_cash) + float(amount))
+        row.last_synced_at = datetime.now(timezone.utc)
+        await session.flush()
+    return row
 
 
 async def update_cash_balance(
@@ -289,8 +313,13 @@ async def settle_queued_orders(
             if symbol not in open_prices:
                 continue  # skip if no price available
 
-            fill_price = open_prices[symbol]
+            fill_price = float(open_prices[symbol])
+            slip_bps = float(getattr(order, "slippage_bps", 0.0) or 0.0)
+            qty = int(order.quantity)
+            raw_cost = fill_price * qty
+            slip_inr = round(raw_cost * (slip_bps / 10000.0), 2)
             order.price = fill_price
+            order.slippage_inr = slip_inr
             order.order_timing_status = OrderTimingStatus.FILLED_AT_CLOSE
 
             # --- update paper holding ---
@@ -298,16 +327,16 @@ async def settle_queued_orders(
             res = await session.execute(stmt)
             holding = res.scalar_one_or_none()
 
-            qty = int(order.quantity)
-            cost = float(fill_price) * qty
+            cost = raw_cost + slip_inr
             side = order.side.value if hasattr(order.side, "value") else str(order.side)
 
             if side == "BUY":
+                effective_fill = fill_price + (slip_inr / qty) if qty > 0 else fill_price
                 if holding is None:
                     holding = PaperHolding(
                         symbol=symbol,
                         quantity=qty,
-                        average_price=fill_price,
+                        average_price=effective_fill,
                         current_price=fill_price,
                         hard_stop_price=float(order.stop_loss),
                         sector="UNKNOWN",
@@ -321,7 +350,7 @@ async def settle_queued_orders(
                     holding.average_price = new_avg
                     holding.current_price = fill_price
 
-                # debit paper cash
+                # debit paper cash & release reserved_cash
                 cash_stmt = select(PaperCashState).with_for_update()
                 cash_res = await session.execute(cash_stmt)
                 pcash = cash_res.scalar_one_or_none()
@@ -330,6 +359,8 @@ async def settle_queued_orders(
                     if new_cash < 0:
                         raise ValueError("Insufficient paper cash for BUY settle")
                     pcash.available_cash = new_cash
+                    if hasattr(pcash, "reserved_cash"):
+                        pcash.reserved_cash = max(0.0, float(pcash.reserved_cash) - cost)
 
             elif side == "SELL":
                 if holding is None or int(holding.quantity) < qty:
@@ -646,6 +677,7 @@ async def get_cash_and_tax_state(
     return {
         "portfolio_id": row.portfolio_id,
         "liquid_cash": float(row.liquid_cash),
+        "reserved_cash": float(getattr(row, "reserved_cash", 0.0)),
         "stcg_tax_reserve": float(row.stcg_tax_reserve),
         "total_equity": float(row.total_equity),
         "last_synced_at": row.last_synced_at,

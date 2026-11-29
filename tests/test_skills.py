@@ -33,8 +33,8 @@ def test_daily_post_close_audit_skill_structure():
     assert template_file.exists()
     template_content = template_file.read_text(encoding="utf-8")
 
-    # Sections A through H
-    for section_letter in ["A", "B", "C", "D", "E", "F", "G", "H"]:
+    # Sections A through J
+    for section_letter in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]:
         assert f"Section {section_letter}:" in template_content, f"Report template must contain Section {section_letter}"
 
     # Exact mandatory footer
@@ -53,7 +53,7 @@ def test_run_audit_black_box_script():
     )
 
     rendered_report = proc.stdout
-    for section_letter in ["A", "B", "C", "D", "E", "F", "G", "H"]:
+    for section_letter in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]:
         assert f"Section {section_letter}:" in rendered_report
 
     assert MANDATORY_FOOTER in rendered_report

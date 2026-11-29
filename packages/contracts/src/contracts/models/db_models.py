@@ -124,6 +124,7 @@ class CashAndTaxState(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     portfolio_id: Mapped[str] = mapped_column(String(64), default="default", unique=True, nullable=False)
     liquid_cash: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    reserved_cash: Mapped[float] = mapped_column(Numeric(14, 2), default=0.0, nullable=False)
     stcg_tax_reserve: Mapped[float] = mapped_column(Numeric(14, 2), default=0.0, nullable=False)
     total_equity: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
     last_synced_at: Mapped[datetime] = mapped_column(
@@ -178,6 +179,7 @@ class PaperCashState(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     portfolio_id: Mapped[str] = mapped_column(String(64), default="paper_default", unique=True, nullable=False)
     available_cash: Mapped[float] = mapped_column(Numeric(14, 2), default=1000000.0, nullable=False)
+    reserved_cash: Mapped[float] = mapped_column(Numeric(14, 2), default=0.0, nullable=False)
     total_paper_equity: Mapped[float] = mapped_column(Numeric(14, 2), default=1000000.0, nullable=False)
     last_synced_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc)
@@ -203,6 +205,8 @@ class PaperOrderJournal(Base):
     order_timing_status: Mapped[OrderTimingStatus] = mapped_column(
         SAEnum(OrderTimingStatus, name="order_timing_status"), nullable=False
     )
+    slippage_bps: Mapped[float] = mapped_column(Numeric(8, 2), default=0.0, nullable=False)
+    slippage_inr: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0, nullable=False)
     risk_pct_at_entry: Mapped[float] = mapped_column(Numeric(6, 4), nullable=False)
     post_trade_weight_pct: Mapped[float] = mapped_column(Numeric(6, 4), nullable=False)
     logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

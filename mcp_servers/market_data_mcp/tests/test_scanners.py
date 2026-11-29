@@ -70,3 +70,40 @@ def test_scan_oversold_reversion():
     # Price > 2% away from 200-DMA -> WAITING
     res_wait2 = scanners.scan_oversold_reversion(rsi=25.0, close=90.0, dma200=100.0)
     assert res_wait2["status"] == "WAITING"
+
+
+
+def test_discover_nse_opportunities_amfi_and_4_engines():
+    from market_data_mcp.server import discover_nse_opportunities
+
+    res = discover_nse_opportunities()
+    assert len(res["large_cap_candidates"]) == 10
+    assert len(res["mid_cap_candidates"]) == 15
+    assert len(res["small_cap_candidates"]) == 20
+    assert res["sector_count"] >= 8
+    assert res["targets"]["targets_met"] is True
+    assert set(res["engines"].keys()) == {
+        "Fundamental Growth",
+        "Technical Breakouts",
+        "Emerging Leaders",
+        "Mean Reversion",
+    }
+    assert res["source_url"].startswith("https://")
+    assert len(res["content_sha256"]) == 64
+
+    sample = res["all_candidates"][0]
+    for key in (
+        "fundamental_20",
+        "earnings_15",
+        "technical_20",
+        "relative_strength_15",
+        "volume_delivery_10",
+        "sector_momentum_10",
+        "risk_liquidity_10",
+        "total_score",
+        "conviction_tier",
+        "cap_category",
+        "source_url",
+        "content_sha256",
+    ):
+        assert key in sample

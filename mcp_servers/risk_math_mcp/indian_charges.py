@@ -9,16 +9,17 @@ from __future__ import annotations
 import math
 
 
-def calculate_charges(side: str, qty: int, price: float) -> dict:
-    """Compute all Indian statutory charges for an equity delivery order.
+def calculate_charges(side: str, qty: int, price: float, slippage_bps: float = 0.0) -> dict:
+    """Compute all Indian statutory charges and optional slippage for an equity delivery order.
 
     Args:
         side: "BUY" or "SELL" (case-insensitive).
         qty: Number of shares.
         price: Price per share in ₹.
+        slippage_bps: Expected execution slippage in basis points (default 0.0).
 
     Returns:
-        Dict with turnover, each charge component, total_charges, and net_amount.
+        Dict with turnover, each charge component, slippage_bps, slippage_inr, total_charges, and net_amount.
     """
     side = side.upper()
     if side not in ("BUY", "SELL"):
@@ -27,6 +28,8 @@ def calculate_charges(side: str, qty: int, price: float) -> dict:
         raise ValueError("qty must be positive")
     if price <= 0.0:
         raise ValueError("price must be positive")
+    if slippage_bps < 0.0:
+        raise ValueError("slippage_bps must be non-negative")
 
     turnover = float(qty) * price
 
@@ -49,12 +52,13 @@ def calculate_charges(side: str, qty: int, price: float) -> dict:
     stamp_duty = turnover * 0.00015 if side == "BUY" else 0.0
 
     total_charges = brokerage + stt + exchange_txn + gst + sebi_fee + stamp_duty
+    slippage_inr = turnover * (float(slippage_bps) / 10000.0)
 
-    # Net amount: BUY pays turnover + charges, SELL receives turnover - charges
+    # Net amount: BUY pays turnover + charges + slippage, SELL receives turnover - charges - slippage
     if side == "BUY":
-        net_amount = turnover + total_charges
+        net_amount = turnover + total_charges + slippage_inr
     else:
-        net_amount = turnover - total_charges
+        net_amount = turnover - total_charges - slippage_inr
 
     return {
         "side": side,
@@ -67,6 +71,8 @@ def calculate_charges(side: str, qty: int, price: float) -> dict:
         "gst": round(gst, 2),
         "sebi_fee": round(sebi_fee, 2),
         "stamp_duty": round(stamp_duty, 2),
+        "slippage_bps": round(float(slippage_bps), 2),
+        "slippage_inr": round(slippage_inr, 2),
         "total_charges": round(total_charges, 2),
         "net_amount": round(net_amount, 2),
     }

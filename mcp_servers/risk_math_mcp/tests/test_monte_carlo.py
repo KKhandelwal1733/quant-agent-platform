@@ -101,3 +101,25 @@ def test_historical_replay_synthetic(synthetic_ohlcv):
     )
     assert abs(total_pct - 100.0) < 0.2
     assert res["total_windows_tested"] > 0
+
+
+
+def test_monte_carlo_mae_mfe_max_drawdown():
+    """Verify mae_r, mfe_r, and max_drawdown_pct are returned and bounded properly."""
+    np.random.seed(7)
+    daily_returns = np.random.normal(0.001, 0.015, size=80)
+    res = bootstrap_monte_carlo(
+        daily_returns=daily_returns,
+        entry=1000.0,
+        stop=950.0,
+        target=1100.0,
+        paths=2000,
+        sessions=60,
+        seed=7,
+    )
+    assert "mae_r" in res
+    assert "mfe_r" in res
+    assert "max_drawdown_pct" in res
+    assert res["mae_r"] <= 0.0
+    assert res["mfe_r"] >= 0.0
+    assert res["max_drawdown_pct"] <= 0.0

@@ -33,6 +33,7 @@ from filings_news_mcp.corporate_actions import (
     fetch_corporate_actions as _fetch_ca,
 )
 from filings_news_mcp.fundamentals_fetcher import fetch_quarterly_financials
+from filings_news_mcp.governance import fetch_governance_flags
 from filings_news_mcp.indian_equity_fetcher import fetch_promoter_shareholding
 from filings_news_mcp.screener import screen_tickers
 
@@ -54,7 +55,8 @@ def _sha256(obj: Any) -> str:
 async def get_quarterly_fundamentals(ticker: str) -> dict[str, Any]:
     """Fetch last-4-quarter financials for *ticker*.
 
-    For Indian equities (.NS/.BO), also returns promoter holding & pledge %.
+    For Indian equities (.NS/.BO), also returns promoter holding & pledge %,
+    corporate action adjustments, and ASM/GSM governance flags.
     Every record carries ``source_url``, ``published_at``, ``content_sha256``.
     """
     result = await fetch_quarterly_financials(ticker)
@@ -63,7 +65,36 @@ async def get_quarterly_fundamentals(ticker: str) -> dict[str, Any]:
         promo = await fetch_promoter_shareholding(ticker)
         result["promoter_shareholding"] = promo
 
+    gov = await fetch_governance_flags(ticker)
+    result["governance_flags"] = gov
+    if "source_url" not in result:
+        result["source_url"] = gov["source_url"]
+    if "content_sha256" not in result:
+        result["content_sha256"] = _sha256(result)
+
     return result
+
+
+@mcp.tool()
+async def get_governance_and_surveillance(
+    ticker: str, days: int = 90
+) -> dict[str, Any]:
+    """Fetch corporate action adjustments (split/bonus/rights/merger/demerger),
+    ASM/GSM surveillance status, governance red flags, and promoter holding/pledge %.
+    Every record carries ``source_url`` and ``content_sha256``.
+    """
+    gov = await fetch_governance_flags(ticker)
+    actions = await _fetch_ca(ticker, days=days)
+    promo = await fetch_promoter_shareholding(ticker) if _is_indian(ticker) else None
+    payload: dict[str, Any] = {
+        "ticker": ticker.upper(),
+        "governance_flags": gov,
+        "corporate_actions": actions,
+        "promoter_shareholding": promo,
+        "source_url": gov["source_url"],
+    }
+    payload["content_sha256"] = _sha256(payload)
+    return payload
 
 
 # ---- Tool 2 ---------------------------------------------------------------

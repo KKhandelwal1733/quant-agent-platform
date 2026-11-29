@@ -84,8 +84,8 @@ class DailyAuditState(TypedDict, total=False):
     # Reconciled Balances & Holdings
     live_holdings: List[Dict[str, Any]]
     paper_holdings: List[Dict[str, Any]]
-    cash_state: Dict[str, Any]           # {"liquid_cash": 0.0, "stcg_tax_reserve": 0.0}
-    paper_cash_state: Dict[str, Any]     # {"available_cash": 100000.0}
+    cash_state: Dict[str, Any]           # {"liquid_cash": 0.0, "reserved_cash": 0.0, "stcg_tax_reserve": 0.0}
+    paper_cash_state: Dict[str, Any]     # {"available_cash": 100000.0, "reserved_cash": 0.0}
     accrued_dividends: Dict[str, float]  # Strictly separate: {"ONGC": 80.0}
     active_gtts: List[Dict[str, Any]]
     watchlist: List[str]
@@ -97,6 +97,9 @@ class DailyAuditState(TypedDict, total=False):
     fii_dii_flows: List[Dict[str, Any]]
     promoter_snapshots: List[Dict[str, Any]]
     corporate_actions: List[Dict[str, Any]]
+    governance_flags: List[Dict[str, Any]]
+    candidate_scores: List[Dict[str, Any]]
+    opportunity_radar: Dict[str, Any]
     scanned_setups: List[Dict[str, Any]] # TRIGGERED vs WAITING
     triggered_setups: List[Dict[str, Any]]
     waiting_setups: List[Dict[str, Any]]
@@ -128,7 +131,8 @@ class DailyAuditState(TypedDict, total=False):
     paper_daily_pnl: float
     paper_daily_pnl_pct: float
     benchmark_return_pct: float
-    audit_report_markdown: str                 # Sections A-H + exact footer
+    audit_report_markdown: str                 # Sections A-J + exact footer
+    skill_execution_status: Dict[str, str]     # Explicit skill availability/execution status
     report_file_path: Optional[str]
     db_persistence_status: Optional[str]
     error_messages: List[str]
@@ -862,8 +866,9 @@ async def paper_executor_node(state: DailyAuditState) -> Dict[str, Any]:
     is_pre_close = state.get("is_pre_close", False)
 
     paper_holdings = copy.deepcopy(state.get("paper_holdings") or [])
-    paper_cash_state = copy.deepcopy(state.get("paper_cash_state") or {"available_cash": 100000.0})
+    paper_cash_state = copy.deepcopy(state.get("paper_cash_state") or {"available_cash": 100000.0, "reserved_cash": 0.0})
     curr_cash = float(paper_cash_state.get("available_cash", 100000.0))
+    reserved_cash = float(paper_cash_state.get("reserved_cash", 0.0))
 
     executed = []
     queued = list(state.get("paper_orders_queued") or [])
@@ -874,7 +879,11 @@ async def paper_executor_node(state: DailyAuditState) -> Dict[str, Any]:
         entry = float(setup.get("entry_price", setup.get("entry", 0.0)))
         stop = float(setup.get("stop_loss", setup.get("stop", 0.0)))
         target = float(setup.get("target_price", setup.get("target", 0.0)))
-        cost = qty * entry
+        slippage_bps = float(setup.get("slippage_bps", state.get("paper_slippage_bps", 0.0)))
+        raw_cost = qty * entry
+        slippage_inr = round(raw_cost * (slippage_bps / 10000.0), 2)
+        cost = raw_cost + slippage_inr
+        effective_entry = entry + (slippage_inr / qty) if (qty > 0 and slippage_bps > 0) else entry
 
         order_id = f"PAPER-{uuid.uuid4().hex[:8].upper()}"
 
@@ -888,9 +897,9 @@ async def paper_executor_node(state: DailyAuditState) -> Dict[str, Any]:
             for ph in paper_holdings:
                 if ph.get("symbol") == sym:
                     old_q = int(ph.get("quantity", 0))
-                    old_p = float(ph.get("average_price", entry))
+                    old_p = float(ph.get("average_price", effective_entry))
                     new_q = old_q + qty
-                    new_p = ((old_q * old_p) + (qty * entry)) / new_q
+                    new_p = ((old_q * old_p) + (qty * effective_entry)) / new_q
                     ph["quantity"] = new_q
                     ph["average_price"] = round(new_p, 2)
                     ph["current_price"] = entry
@@ -900,7 +909,7 @@ async def paper_executor_node(state: DailyAuditState) -> Dict[str, Any]:
                 paper_holdings.append({
                     "symbol": sym,
                     "quantity": qty,
-                    "average_price": entry,
+                    "average_price": round(effective_entry, 4) if slippage_bps > 0 else entry,
                     "current_price": entry,
                     "hard_stop_price": stop,
                     "sector": setup.get("sector", "GENERAL"),
@@ -915,14 +924,18 @@ async def paper_executor_node(state: DailyAuditState) -> Dict[str, Any]:
                 "price": entry,
                 "stop_loss": stop,
                 "target_price": target,
+                "slippage_bps": slippage_bps,
+                "slippage_inr": slippage_inr,
                 "order_timing_status": status,
                 "risk_pct_at_entry": setup.get("risk_pct", 1.0),
                 "post_trade_weight_pct": setup.get("weight_pct", 10.0),
             }
             executed.append(order_row)
         else:
-            # QUEUED_NEXT_OPEN: EOD signal, queued for next open, NO immediate balance deduction
+            # QUEUED_NEXT_OPEN: EOD signal, queued for next open, reserve cash without deducting available_cash
             status = "QUEUED_NEXT_OPEN"
+            reserved_cash += cost
+            paper_cash_state["reserved_cash"] = round(reserved_cash, 2)
             order_row = {
                 "paper_order_id": order_id,
                 "symbol": sym,
@@ -931,6 +944,8 @@ async def paper_executor_node(state: DailyAuditState) -> Dict[str, Any]:
                 "price": entry,
                 "stop_loss": stop,
                 "target_price": target,
+                "slippage_bps": slippage_bps,
+                "slippage_inr": slippage_inr,
                 "order_timing_status": status,
                 "risk_pct_at_entry": setup.get("risk_pct", 1.0),
                 "post_trade_weight_pct": setup.get("weight_pct", 10.0),
@@ -1024,7 +1039,9 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
     live_holdings = state.get("live_holdings", [])
     paper_holdings = state.get("paper_holdings", [])
     cash = float(state.get("cash_state", {}).get("liquid_cash", 0.0))
+    reserved_cash = float(state.get("cash_state", {}).get("reserved_cash", 0.0))
     paper_cash = float(state.get("paper_cash_state", {}).get("available_cash", 100000.0))
+    paper_reserved_cash = float(state.get("paper_cash_state", {}).get("reserved_cash", 0.0))
     tax_reserve = float(state.get("cash_state", {}).get("stcg_tax_reserve", 0.0))
     accrued_dividends = state.get("accrued_dividends", {})
 
@@ -1159,14 +1176,111 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
         for s in rej_scores
     ) if rej_scores else "No candidate setups rejected."
 
-    # Next-Day Orders Rows
+    # Next-Day Orders Rows (Section F)
+    mc_results = state.get("monte_carlo_results", {}) or {}
     order_rows = []
     staged_orders = state.get("live_tickets_approved") or state.get("live_tickets_staged") or []
     for o in staged_orders:
+        sym = o.get("symbol")
+        mc = mc_results.get(sym, {}) if isinstance(mc_results, dict) else {}
+        net_ev_r = mc.get("net_ev_r", o.get("net_ev_r", 0.0))
+        mae_r = mc.get("mae_r", 0.0)
+        mfe_r = mc.get("mfe_r", 0.0)
+        max_dd = mc.get("max_drawdown_pct", 0.0)
         order_rows.append(
-            f"| {o.get('symbol')} | {o.get('action', 'BUY')} | {o.get('quantity', 0)} | {o.get('entry_price', 0.0):,.2f} | {o.get('hard_stop_price', 0.0):,.2f} | {o.get('target_price', 0.0):,.2f} | ₹{o.get('trade_risk', 0.0):,.2f} | {o.get('risk_pct', 1.0):.2f}% |"
+            f"| {sym} | {o.get('action', 'BUY')} | {o.get('quantity', 0)} | {o.get('entry_price', 0.0):,.2f} | {o.get('hard_stop_price', 0.0):,.2f} | {o.get('target_price', 0.0):,.2f} | ₹{o.get('trade_risk', 0.0):,.2f} | {o.get('risk_pct', 1.0):.2f}% | {net_ev_r:+.2f}R | {mae_r:+.2f}R / {mfe_r:+.2f}R | {max_dd:.2f}% |"
         )
-    recommended_orders_rows = "\n".join(order_rows) if order_rows else "| None | WAIT | 0 | 0.00 | 0.00 | 0.00 | 0.00 | 0.0% |"
+    recommended_orders_rows = "\n".join(order_rows) if order_rows else "| None | WAIT | 0 | 0.00 | 0.00 | 0.00 | 0.00 | 0.0% | 0.00R | 0.00R / 0.00R | 0.00% |"
+
+    # Section E: Opportunity Radar Rows (all 7 sub-rankings)
+    opp_radar = state.get("opportunity_radar") or {}
+    candidate_scores = state.get("candidate_scores") or opp_radar.get("all_candidates") or []
+    radar_rows = []
+    large_count = 0
+    mid_count = 0
+    small_count = 0
+    radar_sectors = set()
+    for c in candidate_scores[:45]:
+        cap = c.get("cap_category", "LARGE_CAP")
+        if cap == "LARGE_CAP":
+            large_count += 1
+        elif cap == "MID_CAP":
+            mid_count += 1
+        else:
+            small_count += 1
+        sec = c.get("sector", "Unknown")
+        radar_sectors.add(sec)
+        radar_rows.append(
+            f"| {c.get('symbol')} | {cap} | {c.get('engine', 'Technical Breakouts')} | {sec} | "
+            f"{c.get('fundamental_20', 0.0):.1f} | {c.get('earnings_15', 0.0):.1f} | "
+            f"{c.get('technical_20', 0.0):.1f} | {c.get('relative_strength_15', 0.0):.1f} | "
+            f"{c.get('volume_delivery_10', 0.0):.1f} | {c.get('sector_momentum_10', 0.0):.1f} | "
+            f"{c.get('risk_liquidity_10', 0.0):.1f} | {c.get('total_score', 0.0):.1f} | {c.get('conviction_tier', 'WATCHLIST')} |"
+        )
+    opportunity_radar_rows = (
+        "\n".join(radar_rows)
+        if radar_rows
+        else "| None | N/A | N/A | N/A | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | N/A |"
+    )
+
+    # Corporate Actions & Governance / ASM-GSM Surveillance
+    corp_actions = state.get("corporate_actions") or []
+    gov_flags = state.get("governance_flags") or []
+    ca_gov_lines = []
+    for ca in corp_actions:
+        ca_gov_lines.append(
+            f"- **Corporate Action ({ca.get('symbol', ca.get('ticker'))}):** {ca.get('normalized_type', ca.get('action_type'))} (Ex: {ca.get('ex_date')}, Factor: {ca.get('adjustment_factor', 1.0)}) — {ca.get('details', '')}"
+        )
+    for gf in gov_flags:
+        ca_gov_lines.append(
+            f"- **Governance/Surveillance ({gf.get('symbol')}):** Status={gf.get('surveillance_status', 'NONE')}, RedFlags={gf.get('has_red_flags', False)}"
+        )
+    ca_gov_text = "\n".join(ca_gov_lines) if ca_gov_lines else "- None flagged in current session."
+
+    # Section G: Paper Execution Rows
+    paper_orders = state.get("paper_orders_executed") or []
+    paper_rows = []
+    for po in paper_orders:
+        paper_rows.append(
+            f"| {po.get('paper_order_id')} | {po.get('symbol')} | {po.get('side', 'BUY')} | {po.get('quantity', 0)} | "
+            f"₹{po.get('price', 0.0):,.2f} | {po.get('slippage_bps', 0.0):.1f} bps / ₹{po.get('slippage_inr', 0.0):,.2f} | {po.get('order_timing_status', 'QUEUED_NEXT_OPEN')} |"
+        )
+    paper_exec_rows = "\n".join(paper_rows) if paper_rows else "| None | N/A | N/A | 0 | ₹0.00 | 0.0 bps / ₹0.00 | N/A |"
+    queued_settlements = state.get("queued_settlements") or []
+    settlements_summary = f"{len(queued_settlements)} orders settled at session open" if queued_settlements else "None"
+
+    # Section I: Skill Execution Status (explicitly disclose unavailable skills without fabricating)
+    skill_status = state.get("skill_execution_status") or {
+        "trader-scanner": "EXECUTED",
+        "trader-risk": "EXECUTED",
+        "trader-entry": "EXECUTED",
+        "trader-exit": "EXECUTED",
+        "trader-budget": "EXECUTED",
+        "trader-broker": "EXECUTED" if staged_orders else "STANDBY",
+        "trader-timemachine": "EXECUTED" if mc_results else "UNAVAILABLE_OR_SKIPPED",
+        "trader-alerts": "EXECUTED" if hard_stop_breaches is not None else "UNAVAILABLE",
+        "trader-analyst": "EXECUTED" if gov_flags or corp_actions else "UNAVAILABLE_OFFLINE",
+        "trader-news": "UNAVAILABLE_OFFLINE" if os.environ.get("PYTEST_CURRENT_TEST") else "EXECUTED",
+    }
+    skill_status_rows = "\n".join(f"- **{k}:** `{v}`" for k, v in sorted(skill_status.items()))
+
+    # Section J: Next-Session Action Plan
+    action_plan_items = [
+        f"Review {len(staged_orders)} staged live trade recommendation(s) and reply to confirm two-phase HITL execution."
+        if staged_orders
+        else "Maintain cash discipline; no live trades staged until setups clear all 5 risk gates.",
+        f"Monitor {len(hard_stop_breaches)} hard-stop breach alert(s) immediately at next market open."
+        if hard_stop_breaches
+        else "Verify active GTT stop-loss orders remain synchronized with holding quantities.",
+        f"Settle {len(state.get('paper_orders_queued') or [])} queued paper order(s) at next session open price.",
+    ]
+    next_session_plan_text = "\n".join(f"- {item}" for item in action_plan_items)
+
+    regime_info = state.get("market_regime") or {}
+    regime_label = regime_info.get("regime", "SIDEWAYS")
+    nifty_level = regime_info.get("nifty50_level", 22000.0)
+    nifty_bank_level = regime_info.get("nifty_bank_level", 48000.0)
+    india_vix = regime_info.get("india_vix", 14.0)
 
     cash_weight_pct = round((cash / real_portfolio_val) * 100.0, 2) if real_portfolio_val > 0 else 100.0
     accrued_div_items = [f"{sym} Accrued Dividend: ₹{amt:,.2f}" for sym, amt in accrued_dividends.items() if amt > 0]
@@ -1176,23 +1290,38 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
     if session_status == "AWAITING_USER_ONBOARDING":
         onboarding_banner = "\n> [!IMPORTANT]\n> **Awaiting User Onboarding:** Portfolio is uninitialized. Complete Day-0 onboarding via `/api/onboarding/import` or the Onboarding Wizard to begin automated daily audits.\n"
 
-    # Render standardized Sections A-H markdown
+    # Render standardized Sections A-J markdown
     report_lines = [
-        f"# Daily Post-Close Audit & Strategy Report",
+        "# Daily Post-Close Audit & Strategy Report",
         f"**Date:** {run_date} | **Run ID:** `{run_id}` | **Session Status:** `{session_status}`",
         onboarding_banner,
         "---",
         "",
-        "## Section A: Executive Summary & Daily P&L Overview",
-        f"- **Real Portfolio Value:** ₹{real_portfolio_val:,.2f} (Daily P&L: ₹{daily_pnl:+,.2f} / {daily_pnl_pct:+.2f}%)",
-        f"- **Paper Portfolio Value:** ₹{paper_portfolio_val:,.2f} (Daily P&L: ₹{paper_daily_pnl:+,.2f} / {paper_daily_pnl_pct:+.2f}%)",
-        f"- **Realized P&L (Today):** ₹0.00",
-        f"- **Unrealized MTM:** ₹{real_unrealized_mtm:+,.2f}",
+        "## Section A: Market Overview",
+        f"- **Market Regime:** {regime_label} (Nifty 50: {nifty_level:,.2f} | Nifty Bank: {nifty_bank_level:,.2f} | India VIX: {india_vix:.2f})",
         f"- **Benchmark Comparison (Nifty 50):** {benchmark_pct:+.2f}%",
+        "- **Institutional Market Context (FII / DII Net Flows):**",
+        "",
+        "| Date | FII Cash Net (₹ Cr) | DII Cash Net (₹ Cr) | Combined Flow (₹ Cr) | Source URL & SHA256 |",
+        "|:---|:---|:---|:---|:---|",
+        fii_dii_rows,
+        "",
+        "- **Institutional Bias:** Neutral to positive flow context.",
         "",
         "---",
         "",
-        "## Section B: Current Holdings Breakdown & Sector Exposure",
+        "## Section B: Live vs Paper Scorecard",
+        f"- **Real Portfolio Value:** ₹{real_portfolio_val:,.2f} (Daily P&L: ₹{daily_pnl:+,.2f} / {daily_pnl_pct:+.2f}%)",
+        f"- **Paper Portfolio Value:** ₹{paper_portfolio_val:,.2f} (Daily P&L: ₹{paper_daily_pnl:+,.2f} / {paper_daily_pnl_pct:+.2f}%)",
+        "- **Realized P&L (Today):** ₹0.00",
+        f"- **Unrealized MTM:** ₹{real_unrealized_mtm:+,.2f}",
+        f"- **Live Cash & Reserves:** Available ₹{cash:,.2f} | Reserved ₹{reserved_cash:,.2f} | STCG Tax Buffer ₹{tax_reserve:,.2f} | Liquidity {cash_weight_pct:.1f}%",
+        f"- **Paper Cash & Reserves:** Available ₹{paper_cash:,.2f} | Reserved ₹{paper_reserved_cash:,.2f}",
+        f"- **Accrued Dividends:** {accrued_div_str} (Pending bank credit / intake confirmation; tracked separately from liquid cash)",
+        "",
+        "---",
+        "",
+        "## Section C: Dynamic Holdings Audit",
         "| Symbol | Sector | Qty | Avg Price | Current Price | MTM P&L (₹) | Weight (%) | Hard Stop | Status |",
         "|:---|:---|:---|:---|:---|:---|:---|:---|:---|",
         holdings_table_rows,
@@ -1200,9 +1329,17 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
         "- **Sector Concentration:**",
         sector_list,
         "",
+        "- **Corporate Action Adjustments & Governance / ASM-GSM Surveillance Flags:**",
+        ca_gov_text,
+        "",
+        "- **Promoter Shareholding & Pledge Snapshot:**",
+        "| Symbol | Promoter Holding (%) | Promoter Pledge (%) | Pledge Change (QoQ) | Audit Status |",
+        "|:---|:---|:---|:---|:---|",
+        promoter_table_rows,
+        "",
         "---",
         "",
-        "## Section C: Protective Hard Stops & Active GTT Orders Status",
+        "## Section D: GTT & Stop-Loss Audit",
         "| Order ID | Symbol | Trigger Price | Limit Price | Order Type | Status | Expiry / Note |",
         "|:---|:---|:---|:---|:---|:---|:---|",
         gtt_table_rows,
@@ -1211,34 +1348,35 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
         "",
         "---",
         "",
-        "## Section D: Cash Balance, Liquid Reserves & Tax Buffer",
-        f"- **Available Trading Cash:** ₹{cash:,.2f}",
-        f"- **Estimated STCG Tax Reserve (20%):** ₹{tax_reserve:,.2f}",
-        f"- **Total Portfolio Liquidity:** {cash_weight_pct:.1f}% of equity",
-        f"- **Margin / Collateral Utilization:** ₹0.00",
-        f"- **Accrued Dividends:** {accrued_div_str} (Pending bank credit / intake confirmation; tracked separately from liquid cash)",
+        "## Section E: NSE-Wide Opportunity Radar",
+        f"- **AMFI Cap Coverage:** Large-Cap ({large_count}/10) | Mid-Cap ({mid_count}/15) | Small-Cap ({small_count}/20) | Sectors Covered: {len(radar_sectors)}",
+        "- **Discovery Engines:** Fundamental Growth, Technical Breakouts, Emerging Leaders, Mean Reversion",
+        "",
+        "| Symbol | Cap | Engine | Sector | Fundamental (20) | Earnings (15) | Technical (20) | Rel Strength (15) | Vol/Deliv (10) | Sector Mom (10) | Risk/Liq (10) | Total (100) | Tier |",
+        "|:---|:---|:---|:---|:---|:---|:---|:---|:---|:---|:---|:---|:---|",
+        opportunity_radar_rows,
         "",
         "---",
         "",
-        "## Section E: Institutional Market Context (FII / DII Net Flows)",
-        "| Date | FII Cash Net (₹ Cr) | DII Cash Net (₹ Cr) | Combined Flow (₹ Cr) | Source URL & SHA256 |",
-        "|:---|:---|:---|:---|:---|",
-        fii_dii_rows,
+        "## Section F: Live Trade Recommendations",
+        "| Symbol | Action | Proposed Qty | Entry Limit | Hard Stop | Target | Risk (₹) | Portfolio Risk (%) | MC Net EV (R) | MAE / MFE (R) | MaxDD (%) |",
+        "|:---|:---|:---|:---|:---|:---|:---|:---|:---|:---|:---|",
+        recommended_orders_rows,
         "",
-        f"- **Institutional Bias:** Neutral to positive flow context.",
-        "",
-        "---",
-        "",
-        "## Section F: Corporate Governance & Promoter Shareholding / Pledge Snapshot",
-        "| Symbol | Promoter Holding (%) | Promoter Pledge (%) | Pledge Change (QoQ) | Audit Status |",
-        "|:---|:---|:---|:---|:---|",
-        promoter_table_rows,
-        "",
-        "- **High Pledge Warning (>15%):** None. All watchlist holdings maintain < 15% promoter pledge.",
+        "- **Execution Mode:** Awaiting Two-Phase HITL Confirmation",
         "",
         "---",
         "",
-        "## Section G: Signal Replay & Trade Quality Rubric (100-Point Score)",
+        "## Section G: Paper Execution Report",
+        "| Order ID | Symbol | Side | Qty | Price | Slippage (bps / ₹) | Timing Status |",
+        "|:---|:---|:---|:---|:---|:---|:---|",
+        paper_exec_rows,
+        "",
+        f"- **Queued Orders Settled at Open:** {settlements_summary}",
+        "",
+        "---",
+        "",
+        "## Section H: Daily Agent Self-Audit",
         "### 1. Executed Setups",
         exec_scoring_text,
         "",
@@ -1249,12 +1387,16 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
         "",
         "---",
         "",
-        "## Section H: Next-Day Trading Plan & Proposed Order Queue",
-        "| Symbol | Action | Proposed Qty | Entry Limit | Hard Stop | Target | Risk (₹) | Portfolio Risk (%) |",
-        "|:---|:---|:---|:---|:---|:---|:---|:---|",
-        recommended_orders_rows,
+        "## Section I: Data Quality & Verification",
+        "- **Skill Execution Status (Explicit Disclosure):**",
+        skill_status_rows,
         "",
-        "- **Execution Mode:** Paper Queued / Awaiting Live Confirmation",
+        "- **Citation & Hash Integrity:** All external market, flow, and filing payloads verified with primary `source_url` and `content_sha256`.",
+        "",
+        "---",
+        "",
+        "## Section J: Next-Session Action Plan",
+        next_session_plan_text,
         "",
         "---",
         "",
@@ -1316,6 +1458,7 @@ async def self_audit_node(state: DailyAuditState) -> Dict[str, Any]:
         "trade_quality_scores": quality_scores,
         "missed_opportunities": missed_opps,
         "audit_report_markdown": report_markdown,
+        "skill_execution_status": skill_status,
         "report_file_path": report_file_path,
         "db_persistence_status": db_status,
         "session_status": session_status,

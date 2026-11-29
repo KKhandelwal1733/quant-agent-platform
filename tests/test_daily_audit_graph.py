@@ -174,7 +174,7 @@ async def test_e2e_market_holiday_skipping(memory_checkpointer: MemorySaver):
     # Section A contains MARKET_CLOSED_SKIP
     report = result["audit_report_markdown"]
     assert "MARKET_CLOSED_SKIP" in report
-    assert "## Section A: Executive Summary & Daily P&L Overview" in report
+    assert "## Section A: Market Overview" in report
 
     # I-19: Exact mandatory confirmation footer
     assert MANDATORY_FOOTER in report
@@ -201,7 +201,7 @@ async def test_reconciler_accrued_dividend_isolation(base_open_state: DailyAudit
     audit_res = await self_audit_node(res)
     report = audit_res["audit_report_markdown"]
 
-    assert "Available Trading Cash:** ₹2,603.00" in report
+    assert "Available ₹2,603.00" in report
     assert "ONGC Accrued Dividend: ₹80.00" in report
     assert "Pending bank credit / intake confirmation; tracked separately from liquid cash" in report
     # Ensure liquid cash was NOT inflated to 2683.00
@@ -439,9 +439,9 @@ async def test_live_ticket_interrupt_and_resume_flow(memory_checkpointer: Memory
     assert res2["live_tickets_approved"][0]["symbol"] == "BEL"
     assert res2["interrupt_payload"]["token"] == "HMAC_SHA256_VALID_TOKEN"
 
-    # Executive report generated in Section H
+    # Executive report generated in Section F
     report = res2["audit_report_markdown"]
-    assert "## Section H: Next-Day Trading Plan & Proposed Order Queue" in report
+    assert "## Section F: Live Trade Recommendations" in report
     assert "BEL" in report
     assert MANDATORY_FOOTER in report
 
@@ -498,7 +498,7 @@ async def test_100pt_rubric_scoring_both_executed_and_rejected():
     res = await self_audit_node(state)
     report = res["audit_report_markdown"]
 
-    assert "## Section G: Signal Replay & Trade Quality Rubric (100-Point Score)" in report
+    assert "## Section H: Daily Agent Self-Audit" in report
     assert "### 1. Executed Setups" in report
     assert "BEL:** Total 87.0/100" in report
     assert "### 2. Rejected Setups & Filters" in report
@@ -538,42 +538,45 @@ async def test_hard_stop_breach_detection_trigger_reached_unverified():
     assert breach["status"] == "TRIGGERED_REACHED_UNVERIFIED" or "TRIGGER_REACHED_UNVERIFIED" in breach["status"]
 
     report = res["audit_report_markdown"]
-    assert "## Section C: Protective Hard Stops & Active GTT Orders Status" in report
+    assert "## Section D: GTT & Stop-Loss Audit" in report
     assert "CRITICAL ALERT: MARICO breached hard stop at ₹883.00 (Current: ₹880.00) - Status: TRIGGER_REACHED_UNVERIFIED" in report
 
 
 # ---------------------------------------------------------------------------
-# Test 9: Invariants I-18 & I-19: Sections A through H Structure & Verbatim Footer
+# Test 9: Invariants I-18 & I-19: Sections A through J Structure & Verbatim Footer
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_executive_report_sections_a_to_h_and_verbatim_footer():
     """
     Invariants I-18 & I-19:
-    Executive report must render all Sections A through H with required subsections,
+    Executive report must render all Sections A through J with required subsections,
     persist to disk at artifacts/runs/YYYY-MM-DD/executive_report.md, and conclude with
     the exact verbatim confirmation footer.
     """
     state: DailyAuditState = {
         "run_date": "2026-11-20",
         "live_holdings": copy.deepcopy(DEFAULT_LIVE_HOLDINGS),
-        "cash_state": {"liquid_cash": 2603.0},
+        "cash_state": {"liquid_cash": 2603.0, "reserved_cash": 500.0},
         "accrued_dividends": {"ONGC": 80.0},
     }
 
     res = await self_audit_node(state)
     report = res["audit_report_markdown"]
 
-    # Verify all Section headers
+    # Verify all Section headers (A-J)
     assert "# Daily Post-Close Audit & Strategy Report" in report
-    assert "## Section A: Executive Summary & Daily P&L Overview" in report
-    assert "## Section B: Current Holdings Breakdown & Sector Exposure" in report
-    assert "## Section C: Protective Hard Stops & Active GTT Orders Status" in report
-    assert "## Section D: Cash Balance, Liquid Reserves & Tax Buffer" in report
-    assert "## Section E: Institutional Market Context (FII / DII Net Flows)" in report
-    assert "## Section F: Corporate Governance & Promoter Shareholding / Pledge Snapshot" in report
-    assert "## Section G: Signal Replay & Trade Quality Rubric (100-Point Score)" in report
-    assert "## Section H: Next-Day Trading Plan & Proposed Order Queue" in report
+    assert "## Section A: Market Overview" in report
+    assert "## Section B: Live vs Paper Scorecard" in report
+    assert "## Section C: Dynamic Holdings Audit" in report
+    assert "## Section D: GTT & Stop-Loss Audit" in report
+    assert "## Section E: NSE-Wide Opportunity Radar" in report
+    assert "## Section F: Live Trade Recommendations" in report
+    assert "## Section G: Paper Execution Report" in report
+    assert "## Section H: Daily Agent Self-Audit" in report
+    assert "## Section I: Data Quality & Verification" in report
+    assert "## Section J: Next-Session Action Plan" in report
+    assert "Skill Execution Status" in report
 
     # Verify I-19: Verbatim Confirmation Footer
     assert report.strip().endswith(MANDATORY_FOOTER)

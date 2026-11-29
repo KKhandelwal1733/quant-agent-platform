@@ -112,3 +112,15 @@ def test_sqlite_schema_compilation_and_table_creation():
     created_tables = set(inspector.get_table_names())
     assert len(created_tables) == 18
     assert "exchange_holidays" in created_tables
+
+
+
+def test_reserved_cash_and_slippage_columns():
+    cash_cols = {c.name for c in Base.metadata.tables["cash_and_tax_state"].columns}
+    paper_cash_cols = {c.name for c in Base.metadata.tables["paper_cash_state"].columns}
+    paper_order_cols = {c.name for c in Base.metadata.tables["paper_order_journal"].columns}
+
+    assert "reserved_cash" in cash_cols
+    assert "reserved_cash" in paper_cash_cols
+    assert "slippage_bps" in paper_order_cols
+    assert "slippage_inr" in paper_order_cols

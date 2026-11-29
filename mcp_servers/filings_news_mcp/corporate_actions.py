@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -35,6 +36,43 @@ def _is_indian(ticker: str) -> bool:
 
 def _strip_nse_symbol(ticker: str) -> str:
     return ticker.replace(".NS", "").replace(".BO", "").upper()
+
+
+def parse_corporate_action_adjustment(subject: str) -> dict[str, Any]:
+    """Classify corporate action (SPLIT, BONUS, RIGHTS, MERGER, DEMERGER, DIVIDEND, BUYBACK)
+    and compute deterministic price/quantity adjustment factor.
+    """
+    text = (subject or "").upper()
+    ratio_match = re.search(r"(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)", text)
+    ratio_str = f"{ratio_match.group(1)}:{ratio_match.group(2)}" if ratio_match else None
+
+    if "DEMERGER" in text:
+        return {"normalized_type": "DEMERGER", "ratio": ratio_str, "adjustment_factor": 1.0}
+    if "MERGER" in text or "AMALGAMATION" in text:
+        return {"normalized_type": "MERGER", "ratio": ratio_str, "adjustment_factor": 1.0}
+    if "BONUS" in text:
+        factor = 1.0
+        if ratio_match:
+            new_shares = float(ratio_match.group(1))
+            held_shares = float(ratio_match.group(2))
+            if held_shares > 0:
+                factor = held_shares / (held_shares + new_shares)
+        return {"normalized_type": "BONUS", "ratio": ratio_str, "adjustment_factor": round(factor, 6)}
+    if "SPLIT" in text or "SUB-DIVISION" in text or "SUBDIVISION" in text:
+        factor = 1.0
+        if ratio_match:
+            a = float(ratio_match.group(1))
+            b = float(ratio_match.group(2))
+            if a > 0 and b > 0:
+                factor = min(a, b) / max(a, b)
+        return {"normalized_type": "SPLIT", "ratio": ratio_str, "adjustment_factor": round(factor, 6)}
+    if "RIGHTS" in text:
+        return {"normalized_type": "RIGHTS", "ratio": ratio_str, "adjustment_factor": 1.0}
+    if "BUYBACK" in text:
+        return {"normalized_type": "BUYBACK", "ratio": ratio_str, "adjustment_factor": 1.0}
+    if "DIVIDEND" in text:
+        return {"normalized_type": "DIVIDEND", "ratio": ratio_str, "adjustment_factor": 1.0}
+    return {"normalized_type": "OTHER", "ratio": ratio_str, "adjustment_factor": 1.0}
 
 
 # ---------------------------------------------------------------------------
@@ -76,11 +114,16 @@ async def _fetch_nse_actions(ticker: str, days: int) -> list[dict[str, Any]]:
                 if ex_date < cutoff:
                     continue
 
+                subject_text = item.get("subject", "UNKNOWN")
+                adj = parse_corporate_action_adjustment(subject_text)
                 record = {
                     "ticker": ticker,
-                    "action_type": item.get("subject", "UNKNOWN"),
+                    "action_type": subject_text,
+                    "normalized_type": adj["normalized_type"],
+                    "ratio": adj["ratio"],
+                    "adjustment_factor": adj["adjustment_factor"],
                     "ex_date": ex_date.isoformat(),
-                    "details": item.get("subject", ""),
+                    "details": subject_text,
                     "source_url": source_url,
                     "published_at": ex_date.isoformat(),
                 }
@@ -123,6 +166,9 @@ async def _fetch_yf_actions(ticker: str, days: int) -> list[dict[str, Any]]:
             record = {
                 "ticker": ticker,
                 "action_type": "DIVIDEND",
+                "normalized_type": "DIVIDEND",
+                "ratio": None,
+                "adjustment_factor": 1.0,
                 "ex_date": d.isoformat(),
                 "details": f"Dividend ${float(val):.4f}",
                 "source_url": source_url,
@@ -138,11 +184,16 @@ async def _fetch_yf_actions(ticker: str, days: int) -> list[dict[str, Any]]:
             d = dt_idx.date() if hasattr(dt_idx, "date") else date.today()
             if d < cutoff:
                 continue
+            split_val = float(val)
+            adj_factor = round(1.0 / split_val, 6) if split_val > 0 else 1.0
             record = {
                 "ticker": ticker,
                 "action_type": "STOCK_SPLIT",
+                "normalized_type": "SPLIT",
+                "ratio": f"{split_val:.2f}:1",
+                "adjustment_factor": adj_factor,
                 "ex_date": d.isoformat(),
-                "details": f"Split {float(val):.2f}:1",
+                "details": f"Split {split_val:.2f}:1",
                 "source_url": source_url,
                 "published_at": d.isoformat(),
             }

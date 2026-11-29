@@ -80,3 +80,25 @@ async def test_settle_queued_orders(mock_ledger):
     # Filled at open price 7050.0, NOT original signal price 7000.0
     assert holding["average_price"] == 7050.0
     assert holding["quantity"] == 10
+
+
+
+@pytest.mark.asyncio
+async def test_paper_order_with_slippage_bps(mock_ledger):
+    """Test FILLED_AT_CLOSE with explicit slippage_bps deducts cost + slippage_inr."""
+    order = {
+        "symbol": "TCS",
+        "side": "BUY",
+        "quantity": 10,
+        "price": 4000.0,
+        "stop_loss": 3800.0,
+        "is_pre_close": True,
+        "slippage_bps": 10.0,
+    }
+    initial_cash = mock_ledger.paper_cash["available_cash"]
+    res = await execute_paper_order(order)
+
+    assert res["slippage_bps"] == 10.0
+    assert res["slippage_inr"] == 40.0
+    expected_cost = (10 * 4000.0) + 40.0
+    assert mock_ledger.paper_cash["available_cash"] == initial_cash - expected_cost

@@ -134,6 +134,9 @@ def run_monte_carlo(
         "p_still_open_60d": part_b["p_still_open_60d"],
         "net_ev_r": part_b["net_ev_r"],
         "gross_ev_r": part_b["gross_ev_r"],
+        "mae_r": part_b["mae_r"],
+        "mfe_r": part_b["mfe_r"],
+        "max_drawdown_pct": part_b["max_drawdown_pct"],
         "verdict": part_b["verdict"],
     }
 
@@ -143,8 +146,10 @@ def calculate_indian_charges(
     side: str,
     qty: int,
     price: float,
+    slippage_bps: float = 0.0,
+    reserved_cash: float = 0.0,
 ) -> dict[str, Any]:
-    """Deterministically calculate all Indian statutory charges for equity delivery.
+    """Deterministically calculate all Indian statutory charges and slippage for equity delivery.
 
     Components:
     - Brokerage: 0.03% or ₹20 (lower)
@@ -153,8 +158,11 @@ def calculate_indian_charges(
     - GST: 18% on (brokerage + exchange txn)
     - SEBI fee: 0.0001%
     - Stamp duty: 0.015% on buy-side turnover
+    - Slippage: slippage_bps basis points on turnover
     """
-    return calculate_charges(side=side, qty=qty, price=price)
+    res = calculate_charges(side=side, qty=qty, price=price, slippage_bps=slippage_bps)
+    res["reserved_cash"] = round(float(reserved_cash), 2)
+    return res
 
 
 @mcp.tool()

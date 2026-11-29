@@ -303,3 +303,93 @@ def test_exchange_holiday_contract():
     assert hol.session_type == HolidaySessionType.FULL_CLOSURE
     assert hol.description == "Republic Day"
     assert hol.is_user_override is False
+
+
+
+def test_master_spec_contracts_reserved_cash_amfi_governance():
+    from contracts.models.pydantic_models import (
+        AmfiCapCategory,
+        CandidateScore,
+        CorporateActionAdjustment,
+        GovernanceFlags,
+    )
+
+    state = ExecutionState(
+        portfolio_id="PORT-02",
+        real_portfolio_value=500000.0,
+        paper_portfolio_value=100000.0,
+        cash_balance=50000.0,
+        reserved_cash=12500.0,
+    )
+    assert state.reserved_cash == 12500.0
+
+    mc = MonteCarloResult(
+        simulations_count=10000,
+        horizon_days=60,
+        expected_value=1100000.0,
+        median_outcome=1090000.0,
+        percentile_5=950000.0,
+        percentile_95=1250000.0,
+        probability_of_drawdown_10pct=0.05,
+        mae_r=-0.65,
+        mfe_r=1.85,
+        max_drawdown_pct=-6.4,
+    )
+    assert mc.mae_r == -0.65
+    assert mc.mfe_r == 1.85
+    assert mc.max_drawdown_pct == -6.4
+
+    cs = CandidateScore(
+        symbol="PERSISTENT",
+        sector="Information Technology",
+        cap_category=AmfiCapCategory.MID_CAP,
+        amfi_rank=105,
+        engine="Emerging Leaders",
+        fundamental_20=17.0,
+        earnings_15=13.0,
+        technical_20=18.0,
+        relative_strength_15=14.0,
+        volume_delivery_10=8.5,
+        sector_momentum_10=8.0,
+        risk_liquidity_10=8.5,
+        delivery_pct=62.5,
+    )
+    assert cs.total_score == 87.0
+    assert cs.conviction_tier == "HIGH CONVICTION"
+
+    ca = CorporateActionAdjustment(
+        symbol="RELIANCE",
+        action_type="BONUS",
+        ex_date=date(2026, 10, 28),
+        ratio="1:1",
+        adjustment_factor=0.5,
+        details="1:1 Bonus Issue",
+        source_url="https://www.nseindia.com/companies-listing/corporate-filings-actions?symbol=RELIANCE",
+        content_sha256="a" * 64,
+    )
+    assert ca.adjustment_factor == 0.5
+
+    gf = GovernanceFlags(
+        symbol="XYZ",
+        surveillance_status="ASM_STAGE_1",
+        source_url="https://www.nseindia.com/get-quotes/equity?symbol=XYZ",
+        content_sha256="b" * 64,
+    )
+    assert gf.has_red_flags is True
+
+    rep = DailyAuditReport(
+        audit_date=date(2026, 11, 20),
+        run_id="RUN-TEST-01",
+        real_portfolio_value=500000.0,
+        real_daily_pnl=2500.0,
+        paper_portfolio_value=100000.0,
+        paper_daily_pnl=500.0,
+        cash_balance=50000.0,
+        reserved_cash=12500.0,
+        paper_reserved_cash=5000.0,
+        candidate_scores=[cs],
+        corporate_actions=[ca],
+        governance_flags=[gf],
+        skill_execution_status={"trader-scanner": "EXECUTED", "trader-news": "UNAVAILABLE_OFFLINE"},
+    )
+    assert rep.skill_execution_status["trader-news"] == "UNAVAILABLE_OFFLINE"

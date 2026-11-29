@@ -171,3 +171,34 @@ def test_screen_fundamentals_tool():
     assert res[0]["ticker"] == "INFY.NS"
     assert res[0]["passed"] is True
     assert "content_sha256" in res[0]
+
+
+
+def test_corporate_action_adjustment_and_governance_tool():
+    from filings_news_mcp.corporate_actions import parse_corporate_action_adjustment
+    from filings_news_mcp.server import get_governance_and_surveillance
+
+    split_adj = parse_corporate_action_adjustment("Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share 5:1")
+    assert split_adj["normalized_type"] == "SPLIT"
+    assert split_adj["adjustment_factor"] == pytest.approx(0.2)
+
+    bonus_adj = parse_corporate_action_adjustment("Bonus 1:1")
+    assert bonus_adj["normalized_type"] == "BONUS"
+    assert bonus_adj["adjustment_factor"] == pytest.approx(0.5)
+
+    for ca_text, expected in [
+        ("Rights Issue 1:5", "RIGHTS"),
+        ("Scheme of Merger", "MERGER"),
+        ("Demerger of Energy Unit", "DEMERGER"),
+    ]:
+        assert parse_corporate_action_adjustment(ca_text)["normalized_type"] == expected
+
+    with patch("filings_news_mcp.server._fetch_ca", new=AsyncMock(return_value=[])), patch(
+        "filings_news_mcp.server.fetch_promoter_shareholding",
+        new=AsyncMock(return_value={"promoter_holding_pct": 50.0, "promoter_pledge_pct": 0.0}),
+    ):
+        gov_res = _run_sync(get_governance_and_surveillance("RELIANCE.NS"))
+
+    assert gov_res["governance_flags"]["surveillance_status"] == "NONE"
+    assert "source_url" in gov_res
+    assert len(gov_res["content_sha256"]) == 64

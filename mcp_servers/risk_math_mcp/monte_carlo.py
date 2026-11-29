@@ -215,6 +215,18 @@ def bootstrap_monte_carlo(
     charge_drag_r = (entry * (charges_pct / 100.0)) / r_unit
     net_ev_r = gross_ev_r - charge_drag_r
 
+    # MAE (Maximum Adverse Excursion), MFE (Maximum Favorable Excursion) in R, and Max Drawdown %
+    if is_long:
+        path_r = (full_paths - entry) / r_unit
+    else:
+        path_r = (entry - full_paths) / r_unit
+    mae_r = float(np.mean(np.min(path_r, axis=1)))
+    mfe_r = float(np.mean(np.max(path_r, axis=1)))
+
+    running_max = np.maximum.accumulate(full_paths, axis=1)
+    drawdowns = (full_paths - running_max) / running_max * 100.0
+    max_drawdown_pct = float(np.mean(np.min(drawdowns, axis=1)))
+
     # Verdict classification:
     # HIGH-EDGE: net_ev_r >= 0.50
     # COIN FLIP: -0.20 < net_ev_r < 0.50
@@ -234,5 +246,8 @@ def bootstrap_monte_carlo(
         "gross_ev_r": round(float(gross_ev_r), 4),
         "charge_drag_r": round(float(charge_drag_r), 4),
         "target_r": round(float(target_r), 2),
+        "mae_r": round(mae_r, 4),
+        "mfe_r": round(mfe_r, 4),
+        "max_drawdown_pct": round(max_drawdown_pct, 4),
         "verdict": verdict,
     }

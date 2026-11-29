@@ -311,5 +311,6 @@ def mock_ledger(request, monkeypatch):
 
     from ledger_mcp import server
     monkeypatch.setattr(server, "repo", mock_repos)
+    monkeypatch.setattr(server, "_session_override", object())
 
     yield store

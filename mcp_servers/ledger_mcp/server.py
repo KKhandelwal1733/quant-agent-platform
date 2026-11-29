@@ -401,6 +401,11 @@ async def execute_paper_order(order: dict) -> dict[str, Any]:
     else:
         timing_status = OrderTimingStatus.QUEUED_NEXT_OPEN
 
+    slippage_bps = float(order.get("slippage_bps", 0.0))
+    turnover = price * qty
+    slippage_inr = round(turnover * (slippage_bps / 10000.0), 2)
+    effective_price = price + (slippage_inr / qty) if side == "BUY" else max(0.01, price - (slippage_inr / qty))
+
     paper_order_id = order.get("paper_order_id") or str(uuid.uuid4())
     order_data = {
         "paper_order_id": paper_order_id,
@@ -411,6 +416,8 @@ async def execute_paper_order(order: dict) -> dict[str, Any]:
         "stop_loss": stop_loss,
         "target_price": target_price,
         "order_timing_status": timing_status,
+        "slippage_bps": slippage_bps,
+        "slippage_inr": slippage_inr,
         "risk_pct_at_entry": float(order.get("risk_pct_at_entry", 0.01)),
         "post_trade_weight_pct": float(order.get("post_trade_weight_pct", 0.05)),
         "logged_at": datetime.now(timezone.utc),
@@ -422,14 +429,14 @@ async def execute_paper_order(order: dict) -> dict[str, Any]:
 
         # Update paper holdings & cash state ONLY if filled at close
         if timing_status == OrderTimingStatus.FILLED_AT_CLOSE:
-            cost = price * qty
+            cost = turnover + slippage_inr if side == "BUY" else turnover - slippage_inr
             if side == "BUY":
                 await repo.upsert_holding(
                     session,
                     {
                         "symbol": symbol,
                         "quantity": qty,
-                        "average_price": price,
+                        "average_price": round(effective_price, 4) if slippage_bps > 0 else price,
                         "current_price": price,
                         "hard_stop_price": stop_loss,
                         "sector": order.get("sector", "GENERAL"),
@@ -469,6 +476,13 @@ async def execute_paper_order(order: dict) -> dict[str, Any]:
                     await repo.update_cash_balance(session, "paper_default", cost)
                 except Exception:
                     pass
+        elif timing_status == OrderTimingStatus.QUEUED_NEXT_OPEN and side == "BUY":
+            # Reserve cash for queued BUY order if repository supports reserved_cash
+            if hasattr(repo, "reserve_paper_cash"):
+                try:
+                    await repo.reserve_paper_cash(session, "paper_default", turnover + slippage_inr)
+                except Exception:
+                    pass
 
     status_str = timing_status.value if hasattr(timing_status, "value") else str(timing_status)
     return {
@@ -477,6 +491,8 @@ async def execute_paper_order(order: dict) -> dict[str, Any]:
         "side": side,
         "quantity": qty,
         "price": price,
+        "slippage_bps": slippage_bps,
+        "slippage_inr": slippage_inr,
         "order_timing_status": status_str,
         "message": f"Paper order {paper_order_id} recorded with status {status_str}",
     }
