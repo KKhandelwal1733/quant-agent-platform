@@ -3,8 +3,16 @@ name: CI/CD — Validate, Build & Deploy to Azure
 on:
   push:
     branches: [master]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+      - 'LICENSE'
   pull_request:
     branches: [master]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
@@ -49,6 +57,10 @@ jobs:
             tests/test_pydantic_contracts.py \
             tests/test_rules.py
 
+      - name: Static Zero-Hardcoding Audit
+        run: |
+          python -c "import pathlib, re, sys; pat = re.compile(r'RELIANCE|HDFCBANK|GOLDBEES|SILVERBEES|VEDL|ADANIENT|seed_snapshot|neon\.tech', re.I); hits = [f'{p}:{i}:{l.strip()}' for d in ['apps', 'scripts'] for p in pathlib.Path(d).rglob('*') if p.is_file() and not any(x in p.parts for x in ['node_modules', '.venv', '__pycache__', 'dist', 'tests']) and p.suffix in ['.py','.ts','.tsx','.js'] for i,l in enumerate(p.read_text(encoding='utf-8', errors='ignore').splitlines(), 1) if pat.search(l)]; print('\n'.join(hits)); sys.exit(1 if hits else 0)"
+
   ci-frontend:
     name: Frontend CI (Lint & Vite Build)
     runs-on: ubuntu-latest
@@ -73,7 +85,7 @@ jobs:
           npm run build
 
   deploy-backend:
-    name: CD — Build & Push ACR + Update Container App
+    name: CD — Azure Container Apps (centralindia)
     needs: [ci-backend, ci-frontend]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && vars.AZURE_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -81,55 +93,40 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      container_app_url: ${{ steps.aca.outputs.url }}
+      container_app_url: ${{ steps.aca_url.outputs.url }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Log in to Azure Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.ACR_NAME }}.azurecr.io
-          username: ${{ secrets.ACR_USERNAME }}
-          password: ${{ secrets.ACR_PASSWORD }}
-
-      - name: Build & Push Image to ACR
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/api/Dockerfile
-          push: true
-          tags: |
-            ${{ env.ACR_NAME }}.azurecr.io/quant-api:${{ github.sha }}
-            ${{ env.ACR_NAME }}.azurecr.io/quant-api:latest
-
-      - name: Azure Login
+      - name: Azure Login (OIDC)
         uses: azure/login@v2
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Update Azure Container App
-        id: aca
+      - name: Build, Push & Deploy Container App
+        uses: azure/container-apps-deploy-action@v2
+        with:
+          appSourcePath: ${{ github.workspace }}
+          dockerfilePath: apps/api/Dockerfile
+          registryUrl: ${{ env.ACR_NAME }}.azurecr.io
+          registryUsername: ${{ secrets.ACR_USERNAME }}
+          registryPassword: ${{ secrets.ACR_PASSWORD }}
+          containerAppName: ${{ env.ACA_APP_NAME }}
+          resourceGroup: ${{ env.AZURE_RESOURCE_GROUP }}
+          imageToBuild: ${{ env.ACR_NAME }}.azurecr.io/quant-api:${{ github.sha }}
+
+      - name: Resolve Container App URL & Smoke Test
+        id: aca_url
         run: |
-          az containerapp update \
-            --name ${{ env.ACA_APP_NAME }} \
-            --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
-            --image ${{ env.ACR_NAME }}.azurecr.io/quant-api:${{ github.sha }} \
-            --min-replicas 0 \
-            --max-replicas 1
           FQDN=$(az containerapp show --name ${{ env.ACA_APP_NAME }} --resource-group ${{ env.AZURE_RESOURCE_GROUP }} --query properties.configuration.ingress.fqdn -o tsv)
           if [ -z "$FQDN" ]; then
             echo "Azure Container App ingress FQDN is empty." >&2
             exit 1
           fi
           echo "url=https://${FQDN}" >> "$GITHUB_OUTPUT"
-
-      - name: Smoke Test Backend Health
-        run: |
-          curl --fail --show-error --silent --retry 3 --retry-delay 10 \
-            "${{ steps.aca.outputs.url }}/api/portfolio/status"
+          curl --fail --show-error --silent --retry 3 --retry-delay 10 "https://${FQDN}/api/portfolio/status"
 
   deploy-frontend:
     name: CD — Azure Static Web Apps (Free)
