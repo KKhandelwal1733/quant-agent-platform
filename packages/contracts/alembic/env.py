@@ -7,14 +7,31 @@ from sqlalchemy import pool
 
 from alembic import context
 
+from dotenv import load_dotenv
+
 # Ensure src is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
+_repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+load_dotenv(os.path.join(_repo_root, ".env.local"), override=True)
 
 from contracts.models.db_models import Base
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
+
+_env_db_url = os.environ.get("DATABASE_URL")
+if _env_db_url:
+    _sync_url = _env_db_url.strip()
+    if _sync_url.startswith("postgres://"):
+        _sync_url = "postgresql+psycopg://" + _sync_url[len("postgres://") :]
+    elif _sync_url.startswith("postgresql://"):
+        _sync_url = "postgresql+psycopg://" + _sync_url[len("postgresql://") :]
+    elif _sync_url.startswith("postgresql+asyncpg://"):
+        _sync_url = "postgresql+psycopg://" + _sync_url[len("postgresql+asyncpg://") :]
+    elif _sync_url.startswith("postgresql+psycopg2://"):
+        _sync_url = "postgresql+psycopg://" + _sync_url[len("postgresql+psycopg2://") :]
+    config.set_main_option("sqlalchemy.url", _sync_url.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
