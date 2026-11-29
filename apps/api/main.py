@@ -123,7 +123,7 @@ async def _parse_natural_language_onboarding_llm(text: str) -> Dict[str, Any]:
         "Extract the user's Day-0 Indian equity portfolio from the text below into the structured schema.\n"
         "Rules:\n"
         "- Do NOT perform arithmetic or invent numbers not stated by the user.\n"
-        "- Use uppercase NSE ticker symbols (e.g., INFY, TCS, HDFCBANK).\n"
+        "- Use uppercase NSE ticker symbols (e.g., INFY, TCS, SBIN).\n"
         "- Default sector to 'GENERAL' and hard_stop_price to 0.0 if not stated.\n\n"
         f"User text:\n{text}"
     )
