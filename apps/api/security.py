@@ -8,10 +8,18 @@ import os
 from datetime import datetime, timezone
 
 
+def _get_hitl_secret() -> str | None:
+    return (
+        os.environ.get("HITL_SIGNING_SECRET")
+        or os.environ.get("HITL_HMAC_SECRET")
+        or os.environ.get("HITL_SECRET_KEY")
+    )
+
+
 def mint_hitl_token(batch_id: str, ttl_seconds: int = 900) -> str:
-    secret = os.environ.get("HITL_HMAC_SECRET") or os.environ.get("HITL_SECRET_KEY")
+    secret = _get_hitl_secret()
     if not secret:
-        raise RuntimeError("HITL_HMAC_SECRET is not configured")
+        raise RuntimeError("HITL_SIGNING_SECRET / HITL_HMAC_SECRET is not configured")
     expires = int(datetime.now(timezone.utc).timestamp()) + ttl_seconds
     payload = f"{batch_id}.{expires}"
     signature = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
@@ -19,7 +27,7 @@ def mint_hitl_token(batch_id: str, ttl_seconds: int = 900) -> str:
 
 
 def verify_hitl_token(batch_id: str, token: str, ttl_seconds: int = 900) -> bool:
-    secret = os.environ.get("HITL_HMAC_SECRET") or os.environ.get("HITL_SECRET_KEY")
+    secret = _get_hitl_secret()
     if not secret or not token:
         return False
     parts = token.split(".")

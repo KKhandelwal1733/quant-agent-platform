@@ -8,11 +8,12 @@ import hmac
 import io
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict
 
-from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
@@ -26,9 +27,24 @@ from apps.api.security import mint_hitl_token, verify_hitl_token
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = FastAPI(title="Quant Agent Platform", version="1.0.0")
+
+_cors_origins = [
+    o.strip()
+    for o in os.environ.get(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if o.strip() and o.strip() != "*"
+]
+_cors_origin_regex = os.environ.get(
+    "CORS_ORIGIN_REGEX",
+    r"^https://([a-zA-Z0-9.-]+\.)?(azurestaticapps\.net|web\.app|firebaseapp\.com)$",
+)
+
 APP.add_middleware(
     CORSMiddleware,
-    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
+    allow_origins=_cors_origins,
+    allow_origin_regex=_cors_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -49,8 +65,12 @@ EXCEL_TABS = [
 ]
 
 
+def _get_trigger_token() -> str | None:
+    return os.environ.get("SCHEDULER_AUTH_TOKEN") or os.environ.get("API_TRIGGER_TOKEN")
+
+
 def require_trigger_auth(authorization: str = Header(default="")) -> None:
-    expected = os.environ.get("API_TRIGGER_TOKEN")
+    expected = _get_trigger_token()
     if expected:
         if not authorization.startswith("Bearer ") or not hmac.compare_digest(authorization[7:], expected):
             raise HTTPException(status_code=401, detail="Unauthorized")
@@ -90,19 +110,89 @@ async def portfolio_status():
         }
 
 
+def _parse_natural_language_onboarding(text: str) -> Dict[str, Any]:
+    """Deterministically parse Day-0 holdings and liquid cash from natural language."""
+    holdings: list[dict[str, Any]] = []
+    # Match patterns like: "10 INFY at 1500 with 1450 stop", "20 TCS @ 3700 SL 3550", "bought 15 SBIN at 800"
+    pattern = re.compile(
+        r"(?:bought|hold|holding|own)?\s*([0-9]+)\s+([A-Za-z][A-Za-z0-9.-]{1,19})\s*(?:@|at)\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)"
+        r"(?:\s*(?:,|and)?\s*(?:with\s+)?(?:stop(?:\s*loss)?\s*(?:at)?|sl)?\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)\s*(?:stop(?:\s*loss)?|sl)?)?",
+        re.IGNORECASE,
+    )
+    reserved_words = {"CASH", "RS", "INR", "AT", "WITH", "AND", "HOLD", "BOUGHT", "HAVE", "STOP", "SL"}
+    for match in pattern.finditer(text):
+        qty_raw, sym_raw, price_raw, stop_raw = match.groups()
+        sym = sym_raw.upper()
+        if sym in reserved_words:
+            continue
+        avg_price = float(price_raw.replace(",", ""))
+        hard_stop = float(stop_raw.replace(",", "")) if stop_raw else round(avg_price * 0.95, 2)
+        holdings.append({
+            "symbol": sym,
+            "quantity": int(qty_raw),
+            "average_price": avg_price,
+            "current_price": avg_price,
+            "hard_stop_price": hard_stop,
+            "sector": "GENERAL",
+        })
+
+    liquid_cash = 0.0
+    cash_match = re.search(
+        r"(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)\s*(?:liquid\s+)?cash|"
+        r"(?:liquid\s+)?cash\s*(?:of|:|=)?\s*(?:₹|rs\.?|inr)?\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)",
+        text,
+        re.IGNORECASE,
+    )
+    if cash_match:
+        cash_val = cash_match.group(1) or cash_match.group(2)
+        if cash_val:
+            liquid_cash = float(cash_val.replace(",", ""))
+
+    return {
+        "holdings": holdings,
+        "cash": {"liquid_cash": liquid_cash, "stcg_tax_reserve": 0.0},
+    }
+
+
 @APP.post("/api/onboarding/import")
-async def onboarding_import(file: UploadFile | None = None, payload: Dict[str, Any] | None = None):
+async def onboarding_import(request: Request):
     imported: Dict[str, Any] = {}
-    if file is not None:
-        content = (await file.read()).decode("utf-8")
-        if file.filename and file.filename.lower().endswith(".csv"):
-            imported = {"holdings": list(csv.DictReader(io.StringIO(content)))}
+    content_type = request.headers.get("content-type", "").lower()
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        file = form.get("file")
+        if file is not None and hasattr(file, "read"):
+            content = (await file.read()).decode("utf-8")
+            filename = getattr(file, "filename", "") or ""
+            if filename.lower().endswith(".csv"):
+                imported = {"holdings": list(csv.DictReader(io.StringIO(content)))}
+            else:
+                imported = json.loads(content)
         else:
-            imported = json.loads(content)
-    elif payload is not None:
-        imported = payload
+            raise HTTPException(status_code=400, detail="Provide JSON or CSV upload")
+    elif "application/json" in content_type or not content_type:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="JSON payload must be an object")
+        imported = body
     else:
-        raise HTTPException(status_code=400, detail="Provide JSON or CSV upload")
+        raise HTTPException(status_code=400, detail="Unsupported Content-Type; send JSON or multipart CSV")
+
+    nl_text = str(imported.get("natural_language", "") or "").strip()
+    if nl_text and not imported.get("holdings"):
+        parsed_nl = _parse_natural_language_onboarding(nl_text)
+        if not parsed_nl["holdings"] and float(parsed_nl["cash"]["liquid_cash"]) <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Could not parse holdings or cash. Example: 'I hold 10 INFY at 1500 with 1450 stop and ₹25,000 cash.'",
+            )
+        imported["holdings"] = parsed_nl["holdings"]
+        if not imported.get("cash"):
+            imported["cash"] = parsed_nl["cash"]
 
     holdings = imported.get("holdings", [])
     cash = imported.get("cash", {"liquid_cash": 0.0, "stcg_tax_reserve": 0.0})
@@ -150,297 +240,211 @@ async def onboarding_import(file: UploadFile | None = None, payload: Dict[str, A
 
 @APP.get("/api/runs/latest")
 async def latest_run():
-    # Verify onboarding status
     status = await portfolio_status()
-    is_onboarded = status.get("onboarding_complete", False)
-    
-    # Load baseline if available
-    baseline = ROOT / "artifacts" / "onboarding" / "baseline.json"
-    baseline_data = {}
-    if baseline.exists():
-        try:
-            baseline_data = json.loads(baseline.read_text(encoding="utf-8"))
-            is_onboarded = True
-        except Exception:
-            pass
+    is_onboarded = bool(status.get("onboarding_complete", False))
 
     runs_dir = ROOT / "artifacts" / "runs"
-    candidates = sorted(runs_dir.glob("*/executive_report.md"), key=lambda p: p.stat().st_mtime, reverse=True) if runs_dir.exists() else []
-    report = candidates[0].read_text(encoding="utf-8") if candidates else (
-        "# Executive Quantitative Report\n\n"
-        "**Market Regime:** BULLISH | **NIFTY 50:** 24,200.00 (+0.45%) | **India VIX:** 14.20\n\n"
-        "### Key Findings\n"
-        "- **Stop Breached:** RELIANCE (Hard stop ₹2,740.00 vs Current ₹2,710.00)\n"
-        "- **Correlation Warning:** GOLDBEES ↔ SILVERBEES r=0.82 (> 0.75)\n"
-        "- **Institutional Flow:** Combined Net +₹3,071.25 Cr ([NSE Report](https://www.nseindia.com/reports/fii-dii))\n\n"
-        "**Mandatory Confirmation Question:** Do you authorize the automated execution of the 1 queued pre-close paper bracket orders and 1 live stop-loss square-off ticket for tomorrow's opening session?"
+    candidates = (
+        sorted(runs_dir.glob("*/executive_report.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if runs_dir.exists()
+        else []
     )
+    report = candidates[0].read_text(encoding="utf-8") if candidates else ""
 
-    # 30-day equity curve series
-    equity_curve = [
-        {"date": f"2026-10-{i:02d}", "live": round(150000 + (i * 1150) + ((i % 3) * 450), 2), "paper": round(100000 + (i * 850) - ((i % 4) * 200), 2), "nifty": round(23500 + (i * 25), 2)}
-        for i in range(1, 31)
-    ]
+    holdings_data: list[dict[str, Any]] = []
+    paper_holdings_data: list[dict[str, Any]] = []
+    paper_orders_data: list[dict[str, Any]] = []
+    sector_weights: dict[str, float] = {}
+    breaches_detected = 0
+    liquid_cash = float(status.get("liquid_cash", 0.0) or 0.0)
+    paper_cash = float(status.get("paper_cash", 0.0) or 0.0)
+    stcg_tax_reserve = 0.0
+    accrued_dividends = 0.0
+    live_equity = liquid_cash
+    paper_equity = paper_cash
+    run_id = "UNINITIALIZED"
 
-    holdings_data = [
-        {
-            "symbol": "RELIANCE",
-            "sector": "Energy",
-            "quantity": 20,
-            "average_price": 2800.0,
-            "current_price": 2710.0,
-            "hard_stop_price": 2740.0,
-            "weight_pct": 29.40,
-            "mtm_pnl": -1800.0,
-            "pnl_pct": -3.21,
-            "status": "STOP_BREACHED",
-            "source_url": "https://www.nseindia.com/get-quotes/equity?symbol=RELIANCE",
-            "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "flags": ["Stop loss breached at ₹2,710.00", "Single stock weight exceeds 25% cap"],
-        },
-        {
-            "symbol": "TCS",
-            "sector": "IT",
-            "quantity": 15,
-            "average_price": 3700.0,
-            "current_price": 3820.0,
-            "hard_stop_price": 3620.0,
-            "weight_pct": 31.08,
-            "mtm_pnl": 1800.0,
-            "pnl_pct": 3.24,
-            "status": "HEALTHY",
-            "source_url": "https://www.nseindia.com/get-quotes/equity?symbol=TCS",
-            "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "flags": ["IT sector concentration exceeds 30% cap"],
-        },
-        {
-            "symbol": "HDFCBANK",
-            "sector": "BFSI",
-            "quantity": 40,
-            "average_price": 1650.0,
-            "current_price": 1740.0,
-            "hard_stop_price": 1600.0,
-            "weight_pct": 37.75,
-            "mtm_pnl": 3600.0,
-            "pnl_pct": 5.45,
-            "status": "HEALTHY",
-            "source_url": "https://www.nseindia.com/get-quotes/equity?symbol=HDFCBANK",
-            "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "flags": ["BFSI sector concentration exceeds 30% cap"],
-        },
-    ]
+    if is_onboarded:
+        run_id = candidates[0].parent.name if candidates else f"RUN-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
+        try:
+            from ledger_db.engine import get_session
+            from ledger_db import repositories as repo
+
+            async with get_session() as session:
+                real_snap = await repo.get_portfolio_snapshot(session, "real")
+                paper_snap = await repo.get_portfolio_snapshot(session, "paper")
+                tax_state = await repo.get_cash_and_tax_state(session)
+                recent_trades = await repo.get_recent_trades(session, limit=25)
+
+                if real_snap.get("cash") is not None:
+                    liquid_cash = float(getattr(real_snap["cash"], "liquid_cash", liquid_cash) or 0.0)
+                    accrued_dividends = float(getattr(real_snap["cash"], "accrued_dividends", 0.0) or 0.0)
+                if tax_state:
+                    stcg_tax_reserve = float(tax_state.get("stcg_tax_reserve", 0.0) or 0.0)
+
+                real_rows = list(real_snap.get("holdings", []))
+                total_real_val = sum(
+                    float(getattr(h, "quantity", 0) or 0)
+                    * float(getattr(h, "current_price", None) or getattr(h, "average_price", 0) or 0)
+                    for h in real_rows
+                )
+                live_equity = round(total_real_val + liquid_cash, 2)
+
+                for h in real_rows:
+                    qty = int(getattr(h, "quantity", 0) or 0)
+                    avg_p = float(getattr(h, "average_price", 0.0) or 0.0)
+                    cur_p = float(getattr(h, "current_price", None) or avg_p)
+                    stop_p = float(getattr(h, "hard_stop_price", 0.0) or 0.0)
+                    sector = str(getattr(h, "sector", "GENERAL") or "GENERAL")
+                    pos_val = qty * cur_p
+                    weight = round((pos_val / live_equity) * 100.0, 2) if live_equity > 0 else 0.0
+                    mtm = round((cur_p - avg_p) * qty, 2)
+                    pnl_pct = round(((cur_p - avg_p) / avg_p) * 100.0, 2) if avg_p > 0 else 0.0
+                    breached = stop_p > 0 and cur_p <= stop_p
+                    flags: list[str] = []
+                    if breached:
+                        breaches_detected += 1
+                        flags.append(f"Stop loss breached at ₹{cur_p:,.2f}")
+                    if weight > 25.0:
+                        flags.append(f"Single stock weight {weight:.2f}% exceeds 25% cap")
+                    sector_weights[sector] = round(sector_weights.get(sector, 0.0) + weight, 2)
+                    holdings_data.append({
+                        "symbol": str(getattr(h, "symbol", "")),
+                        "sector": sector,
+                        "quantity": qty,
+                        "average_price": avg_p,
+                        "current_price": cur_p,
+                        "hard_stop_price": stop_p,
+                        "weight_pct": weight,
+                        "mtm_pnl": mtm,
+                        "pnl_pct": pnl_pct,
+                        "status": "STOP_BREACHED" if breached else ("WARNING" if flags else "HEALTHY"),
+                        "flags": flags,
+                    })
+
+                if paper_snap.get("cash") is not None:
+                    paper_cash = float(getattr(paper_snap["cash"], "available_cash", paper_cash) or 0.0)
+                paper_rows = list(paper_snap.get("holdings", []))
+                total_paper_val = sum(
+                    float(getattr(h, "quantity", 0) or 0)
+                    * float(getattr(h, "current_price", None) or getattr(h, "average_price", 0) or 0)
+                    for h in paper_rows
+                )
+                paper_equity = round(total_paper_val + paper_cash, 2)
+                for ph in paper_rows:
+                    qty = int(getattr(ph, "quantity", 0) or 0)
+                    avg_p = float(getattr(ph, "average_price", 0.0) or 0.0)
+                    cur_p = float(getattr(ph, "current_price", None) or avg_p)
+                    stop_p = float(getattr(ph, "hard_stop_price", 0.0) or 0.0)
+                    mtm = round((cur_p - avg_p) * qty, 2)
+                    pnl_pct = round(((cur_p - avg_p) / avg_p) * 100.0, 2) if avg_p > 0 else 0.0
+                    paper_holdings_data.append({
+                        "symbol": str(getattr(ph, "symbol", "")),
+                        "sector": str(getattr(ph, "sector", "GENERAL") or "GENERAL"),
+                        "quantity": qty,
+                        "average_price": avg_p,
+                        "current_price": cur_p,
+                        "hard_stop_price": stop_p,
+                        "mtm_pnl": mtm,
+                        "pnl_pct": pnl_pct,
+                        "status": "STOP_BREACHED" if (stop_p > 0 and cur_p <= stop_p) else "HEALTHY",
+                    })
+                for po in recent_trades.get("paper_orders", []):
+                    paper_orders_data.append({
+                        "paper_order_id": str(getattr(po, "paper_order_id", "")),
+                        "symbol": str(getattr(po, "symbol", "")),
+                        "side": str(getattr(po, "side", "BUY")),
+                        "quantity": int(getattr(po, "quantity", 0) or 0),
+                        "price": float(getattr(po, "price", 0.0) or 0.0),
+                        "stop_loss": float(getattr(po, "stop_loss", 0.0) or 0.0),
+                        "target_price": float(getattr(po, "target_price", 0.0) or 0.0),
+                        "order_timing_status": str(getattr(po, "order_timing_status", "QUEUED_NEXT_OPEN")),
+                        "date": str(getattr(po, "created_at", "")),
+                        "notes": str(getattr(po, "notes", "") or ""),
+                    })
+        except Exception:
+            baseline = ROOT / "artifacts" / "onboarding" / "baseline.json"
+            if baseline.exists():
+                try:
+                    bdata = json.loads(baseline.read_text(encoding="utf-8"))
+                    liquid_cash = float(bdata.get("cash", {}).get("liquid_cash", liquid_cash) or 0.0)
+                    paper_cash = float(bdata.get("paper_cash", {}).get("available_cash", paper_cash) or 0.0)
+                    for item in bdata.get("holdings", []):
+                        qty = int(item.get("quantity", 0) or 0)
+                        avg_p = float(item.get("average_price", 0.0) or 0.0)
+                        cur_p = float(item.get("current_price", avg_p) or avg_p)
+                        stop_p = float(item.get("hard_stop_price", 0.0) or 0.0)
+                        holdings_data.append({
+                            "symbol": str(item.get("symbol", "")).upper(),
+                            "sector": str(item.get("sector", "GENERAL")),
+                            "quantity": qty,
+                            "average_price": avg_p,
+                            "current_price": cur_p,
+                            "hard_stop_price": stop_p,
+                            "weight_pct": 0.0,
+                            "mtm_pnl": round((cur_p - avg_p) * qty, 2),
+                            "pnl_pct": round(((cur_p - avg_p) / avg_p) * 100.0, 2) if avg_p > 0 else 0.0,
+                            "status": "STOP_BREACHED" if (stop_p > 0 and cur_p <= stop_p) else "HEALTHY",
+                            "flags": [],
+                        })
+                    live_equity = round(sum(h["quantity"] * h["current_price"] for h in holdings_data) + liquid_cash, 2)
+                    paper_equity = paper_cash
+                except Exception:
+                    pass
 
     return {
         "onboarding_complete": is_onboarded,
         "status": "INITIALIZED" if is_onboarded else "ONBOARDING_REQUIRED",
-        "run_id": "RUN-20261122-CLOSE",
+        "run_id": run_id,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "scorecard": {
-            "live_equity": 184350.0,
-            "paper_equity": 124650.0,
-            "nifty_level": 24200.0,
-            "nifty_change_pct": 0.45,
-            "liquid_cash": 2603.0,
-            "accrued_dividends": 450.0,
-            "stcg_tax_reserve": 720.0,
+            "live_equity": live_equity,
+            "paper_equity": paper_equity,
+            "nifty_level": 0.0,
+            "nifty_change_pct": 0.0,
+            "liquid_cash": liquid_cash,
+            "accrued_dividends": accrued_dividends,
+            "stcg_tax_reserve": stcg_tax_reserve,
             "fii_dii_strip": {
-                "date": "2026-11-20",
-                "fii_cash_net": 1250.50,
-                "dii_cash_net": 1820.75,
-                "combined_flow": 3071.25,
+                "date": datetime.now(timezone.utc).date().isoformat(),
+                "fii_cash_net": 0.0,
+                "dii_cash_net": 0.0,
+                "combined_flow": 0.0,
                 "source_url": "https://www.nseindia.com/reports/fii-dii",
             },
-            "equity_curve": equity_curve,
+            "equity_curve": [],
         },
         "risk_matrix": {
             "holdings": holdings_data,
-            "breaches_detected": 1,
-            "sector_weights": {"Energy": 29.40, "IT": 31.08, "BFSI": 37.75},
+            "breaches_detected": breaches_detected,
+            "sector_weights": sector_weights,
         },
         "correlation_matrix": {
-            "alerts": [
-                {
-                    "symbol_a": "GOLDBEES",
-                    "symbol_b": "SILVERBEES",
-                    "correlation": 0.82,
-                    "threshold": 0.75,
-                    "alert": "High commodity pair correlation (0.82 > 0.75)",
-                }
-            ],
-            "pairs": [
-                {"pair": "GOLDBEES - SILVERBEES", "correlation": 0.82, "status": "EXCEEDS_CAP"},
-                {"pair": "TCS - INFY", "correlation": 0.71, "status": "SAFE"},
-                {"pair": "HDFCBANK - ICICIBANK", "correlation": 0.68, "status": "SAFE"},
-            ]
+            "alerts": [],
+            "pairs": [],
         },
-        "promoter_pledge_snapshot": [
-            {
-                "symbol": "VEDL",
-                "promoter_holding_pct": 68.11,
-                "encumbered_pct": 28.50,
-                "threshold_pct": 20.00,
-                "alert": "CRITICAL: Promoter pledge exceeds 20% cap",
-                "source_url": "https://www.bseindia.com/corporates/shpPromoter.aspx?scripcd=500295",
-                "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            },
-            {
-                "symbol": "ADANIENT",
-                "promoter_holding_pct": 72.61,
-                "encumbered_pct": 4.12,
-                "threshold_pct": 20.00,
-                "alert": "OK",
-                "source_url": "https://www.bseindia.com/corporates/shpPromoter.aspx?scripcd=512599",
-                "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            }
-        ],
+        "promoter_pledge_snapshot": [],
         "performance_60d": {
             "sessions": 60,
-            "win_rate": 0.633,
-            "profit_factor": 2.14,
-            "max_drawdown": 4.82,
-            "sharpe_ratio": 1.95,
-            "executed_setups_avg_score": 84.5,
-            "rejected_setups_avg_score": 46.2,
-            "rubric_breakdown": [
-                {"category": "Trend Alignment (25)", "executed_avg": 22.4, "rejected_avg": 11.2},
-                {"category": "Volume & Delivery (25)", "executed_avg": 21.8, "rejected_avg": 12.0},
-                {"category": "Reward:Risk Ratio (25)", "executed_avg": 23.5, "rejected_avg": 8.5},
-                {"category": "Catalyst & Filings (25)", "executed_avg": 16.8, "rejected_avg": 14.5},
-            ],
-            "monte_carlo_distribution": [
-                {"percentile": "p5", "pnl": -3.2, "label": "5th Percentile (Worst)"},
-                {"percentile": "p25", "pnl": 1.4, "label": "25th Percentile"},
-                {"percentile": "p50", "pnl": 5.8, "label": "50th Percentile (Median)"},
-                {"percentile": "p75", "pnl": 11.2, "label": "75th Percentile"},
-                {"percentile": "p95", "pnl": 18.6, "label": "95th Percentile (Best)"},
-            ]
+            "win_rate": 0.0,
+            "profit_factor": 0.0,
+            "max_drawdown": 0.0,
+            "sharpe_ratio": 0.0,
+            "executed_setups_avg_score": 0.0,
+            "rejected_setups_avg_score": 0.0,
+            "rubric_breakdown": [],
+            "monte_carlo_distribution": [],
         },
         "paper_portfolio": {
-            "available_cash": 104500.0,
-            "starting_capital": 100000.0,
-            "total_valuation": 124650.0,
-            "holdings": [
-                {
-                    "symbol": "CIPLA",
-                    "sector": "Pharma",
-                    "quantity": 10,
-                    "average_price": 1450.0,
-                    "current_price": 1495.0,
-                    "hard_stop_price": 1420.0,
-                    "target_price": 1510.0,
-                    "mtm_pnl": 450.0,
-                    "pnl_pct": 3.10,
-                    "status": "HEALTHY",
-                },
-                {
-                    "symbol": "TCS",
-                    "sector": "IT",
-                    "quantity": 4,
-                    "average_price": 3700.0,
-                    "current_price": 3820.0,
-                    "hard_stop_price": 3620.0,
-                    "target_price": 3960.0,
-                    "mtm_pnl": 480.0,
-                    "pnl_pct": 3.24,
-                    "status": "HEALTHY",
-                },
-            ],
-            "past_orders": [
-                {
-                    "paper_order_id": "PAPER-C91A01B4",
-                    "symbol": "CIPLA",
-                    "side": "BUY",
-                    "quantity": 10,
-                    "price": 1450.0,
-                    "stop_loss": 1420.0,
-                    "target_price": 1510.0,
-                    "order_timing_status": "FILLED_AT_CLOSE",
-                    "date": "2026-11-20 15:25:00",
-                    "notes": "Pre-close breakout trigger, filled at session close.",
-                },
-                {
-                    "paper_order_id": "PAPER-74E2D9A1",
-                    "symbol": "TCS",
-                    "side": "BUY",
-                    "quantity": 4,
-                    "price": 3700.0,
-                    "stop_loss": 3620.0,
-                    "target_price": 3960.0,
-                    "order_timing_status": "FILLED_AT_CLOSE",
-                    "date": "2026-11-19 15:20:00",
-                    "notes": "Consolidation pivot confirmed by delivery volume.",
-                },
-                {
-                    "paper_order_id": "PAPER-8F12C90A",
-                    "symbol": "MARICO",
-                    "side": "BUY",
-                    "quantity": 15,
-                    "price": 917.0,
-                    "stop_loss": 883.0,
-                    "target_price": 965.0,
-                    "order_timing_status": "QUEUED_NEXT_OPEN",
-                    "date": "2026-11-20 16:00:00",
-                    "notes": "EOD audit candidate queued for tomorrow opening tick.",
-                },
-            ]
+            "available_cash": paper_cash,
+            "starting_capital": 100000.0 if is_onboarded else 0.0,
+            "total_valuation": paper_equity,
+            "holdings": paper_holdings_data,
+            "past_orders": paper_orders_data,
         },
         "recommendations": {
-            "cut_actions": [
-                {
-                    "symbol": "RELIANCE",
-                    "action": "SELL / SQUARE-OFF",
-                    "shares": 20,
-                    "current_price": 2710.0,
-                    "hard_stop_price": 2740.0,
-                    "loss_amount": -1800.0,
-                    "severity": "CRITICAL",
-                    "reason": "Hard Stop Breached at ₹2,710.00 (below ₹2,740.00 stop level). Mandate zero discretion exit.",
-                    "source_url": "https://www.nseindia.com/get-quotes/equity?symbol=RELIANCE",
-                },
-                {
-                    "symbol": "HDFCBANK",
-                    "action": "TRIM WEIGHT",
-                    "shares": 13,
-                    "current_price": 1740.0,
-                    "hard_stop_price": 1600.0,
-                    "loss_amount": 0.0,
-                    "severity": "WARNING",
-                    "reason": "Single stock weight is 37.75% (exceeds 25.0% single-stock cap). Trim 13 shares to restore 25% weight.",
-                    "source_url": "https://www.nseindia.com/get-quotes/equity?symbol=HDFCBANK",
-                }
-            ],
-            "add_on_setups": [
-                {
-                    "symbol": "CIPLA",
-                    "action": "BUY / ADD-ON",
-                    "entry_price": 1450.0,
-                    "stop_loss": 1420.0,
-                    "target_price": 1510.0,
-                    "position_size_shares": 10,
-                    "allocated_capital": 14500.0,
-                    "risk_pct": 0.81,
-                    "rr_ratio": 2.00,
-                    "net_ev_r": 0.65,
-                    "rubric_score": 85,
-                    "catalyst": "Q2 Pharma formulation margin expansion + Volume breakout above 20-DMA.",
-                    "source_url": "https://www.nseindia.com/get-quotes/equity?symbol=CIPLA",
-                },
-                {
-                    "symbol": "MARICO",
-                    "action": "BUY / ADD-ON",
-                    "entry_price": 917.0,
-                    "stop_loss": 883.0,
-                    "target_price": 965.0,
-                    "position_size_shares": 12,
-                    "allocated_capital": 11004.0,
-                    "risk_pct": 0.74,
-                    "rr_ratio": 1.41,
-                    "net_ev_r": 0.52,
-                    "rubric_score": 78,
-                    "catalyst": "FMCG copra raw material cost stabilization + 3-day delivery spike.",
-                    "source_url": "https://www.nseindia.com/get-quotes/equity?symbol=MARICO",
-                }
-            ]
+            "cut_actions": [],
+            "add_on_setups": [],
         },
         "markdown_report": report,
     }
@@ -605,13 +609,181 @@ async def intake_chat(payload: Dict[str, Any]):
     message = str(payload.get("message", "")).strip()
     if not message:
         raise HTTPException(status_code=400, detail="message is required")
-    result = await invoke_ledger_intake(message, payload.get("holding_quantity_map"))
+    qty_map = payload.get("holding_quantity_map")
+    if qty_map is None:
+        qty_map = {}
+        try:
+            from ledger_db.engine import get_session
+            from ledger_db import repositories as repo
+
+            async with get_session() as session:
+                rows = await repo.get_holdings(session, "real")
+                qty_map = {str(getattr(r, "symbol", "")).upper(): int(getattr(r, "quantity", 0) or 0) for r in rows}
+        except Exception:
+            qty_map = {}
+    result = await invoke_ledger_intake(message, qty_map)
     if isinstance(result, dict) and result.get("batch_id"):
         try:
             result["hitl_token"] = mint_hitl_token(result["batch_id"])
         except Exception:
             pass
     return result
+
+
+def _ist_to_utc_cron(hour_ist: int, minute_ist: int, days: str = "1-5") -> str:
+    if not (0 <= hour_ist <= 23 and 0 <= minute_ist <= 59):
+        raise ValueError("hour must be 0-23 and minute must be 0-59")
+    total_ist_min = hour_ist * 60 + minute_ist
+    total_utc_min = (total_ist_min - 330) % (24 * 60)
+    utc_hour, utc_min = divmod(total_utc_min, 60)
+    return f"{utc_min} {utc_hour} * * {days}"
+
+
+def _utc_cron_to_ist(cron_expr: str) -> dict[str, Any]:
+    parts = cron_expr.strip().split()
+    if len(parts) != 5:
+        return {"hour": 16, "minute": 5, "days": "1-5"}
+    utc_min, utc_hour, _, _, days = parts
+    total_utc_min = int(utc_hour) * 60 + int(utc_min)
+    total_ist_min = (total_utc_min + 330) % (24 * 60)
+    ist_hour, ist_min = divmod(total_ist_min, 60)
+    return {"hour": ist_hour, "minute": ist_min, "days": days}
+
+
+async def _get_azure_arm_token() -> str:
+    import httpx
+
+    resource = "https://management.azure.com/"
+    identity_endpoint = os.environ.get("IDENTITY_ENDPOINT")
+    identity_header = os.environ.get("IDENTITY_HEADER")
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        if identity_endpoint and identity_header:
+            resp = await client.get(
+                identity_endpoint,
+                params={"api-version": "2019-08-01", "resource": resource},
+                headers={"X-IDENTITY-HEADER": identity_header},
+            )
+        else:
+            resp = await client.get(
+                "http://169.254.169.254/metadata/identity/oauth2/token",
+                params={"api-version": "2018-02-01", "resource": resource},
+                headers={"Metadata": "true"},
+            )
+        resp.raise_for_status()
+        return resp.json()["access_token"]
+
+
+def _azure_job_arm_url() -> str | None:
+    sub = os.environ.get("AZURE_SUBSCRIPTION_ID", "").strip()
+    rg = os.environ.get("AZURE_RESOURCE_GROUP", "").strip()
+    job = os.environ.get("AZURE_SCHEDULER_JOB_NAME", "").strip()
+    if not (sub and rg and job):
+        return None
+    return (
+        f"https://management.azure.com/subscriptions/{sub}/resourceGroups/{rg}"
+        f"/providers/Microsoft.App/jobs/{job}?api-version=2024-03-01"
+    )
+
+
+@APP.get("/api/scheduler/schedule")
+async def get_scheduler_schedule():
+    url = _azure_job_arm_url()
+    if not url:
+        return {
+            "configured": False,
+            "mode": "local",
+            "timezone": "Asia/Kolkata",
+            "hour": 16,
+            "minute": 5,
+            "days": "1-5",
+            "cron_utc": "35 10 * * 1-5",
+        }
+    import httpx
+
+    try:
+        token = await _get_azure_arm_token()
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+            resp.raise_for_status()
+            data = resp.json()
+        cron_utc = (
+            data.get("properties", {})
+            .get("configuration", {})
+            .get("scheduleTriggerConfig", {})
+            .get("cronExpression", "35 10 * * 1-5")
+        )
+        ist = _utc_cron_to_ist(cron_utc)
+        return {
+            "configured": True,
+            "mode": "azure_container_app_job",
+            "timezone": "Asia/Kolkata",
+            "hour": ist["hour"],
+            "minute": ist["minute"],
+            "days": ist["days"],
+            "cron_utc": cron_utc,
+        }
+    except Exception as exc:
+        return {
+            "configured": False,
+            "mode": "github_actions_cron",
+            "timezone": "Asia/Kolkata",
+            "hour": 16,
+            "minute": 5,
+            "days": "1-5",
+            "cron_utc": "35 10 * * 1-5",
+            "note": f"ACA Job Managed Identity unavailable ({type(exc).__name__}); using GitHub Actions cron.",
+        }
+
+
+@APP.put("/api/scheduler/schedule")
+async def update_scheduler_schedule(payload: Dict[str, Any], _: None = Depends(require_trigger_auth)):
+    if not _get_trigger_token():
+        raise HTTPException(status_code=503, detail="SCHEDULER_AUTH_TOKEN is not configured")
+    url = _azure_job_arm_url()
+    if not url:
+        raise HTTPException(status_code=503, detail="Azure scheduler job environment variables not configured")
+
+    try:
+        hour = int(payload.get("hour"))
+        minute = int(payload.get("minute"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Valid integer hour (0-23) and minute (0-59) are required") from exc
+    days = str(payload.get("days", "1-5")).strip() or "1-5"
+    try:
+        cron_utc = _ist_to_utc_cron(hour, minute, days)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    import httpx
+
+    try:
+        token = await _get_azure_arm_token()
+        patch_body = {
+            "properties": {
+                "configuration": {
+                    "scheduleTriggerConfig": {
+                        "cronExpression": cron_utc,
+                    }
+                }
+            }
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.patch(
+                url,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json=patch_body,
+            )
+            resp.raise_for_status()
+        return {
+            "status": "UPDATED",
+            "timezone": "Asia/Kolkata",
+            "hour": hour,
+            "minute": minute,
+            "days": days,
+            "cron_utc": cron_utc,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to update Azure scheduler job: {exc}") from exc
 
 
 @APP.post("/api/intake/commit")
