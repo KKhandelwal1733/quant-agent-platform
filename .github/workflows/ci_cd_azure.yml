@@ -1,0 +1,151 @@
+name: CI/CD — Validate, Build & Deploy to Azure
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AZURE_RESOURCE_GROUP: rg-quant-agent-in
+  ACR_NAME: acrquant8322ac59
+  ACA_APP_NAME: ca-quant-api
+
+jobs:
+  ci-backend:
+    name: Backend CI (Pytest & Zero-Hardcoding Check)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: apps/api/requirements.txt
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r apps/api/requirements.txt
+          pip install pytest pytest-asyncio
+
+      - name: Run Unit & Contract Tests
+        env:
+          HITL_SIGNING_SECRET: "ci-test-signing-secret-32chars-min"
+          SCHEDULER_AUTH_TOKEN: "ci-test-scheduler-token"
+        run: |
+          python -m pytest -v \
+            tests/test_scheduler_and_cors.py \
+            tests/test_hooks_schema.py \
+            tests/test_skills.py \
+            tests/test_pydantic_contracts.py \
+            tests/test_rules.py
+
+      - name: Static Zero-Hardcoding Audit
+        run: |
+          python -c "import pathlib, re, sys; pat = re.compile(r'RELIANCE|HDFCBANK|GOLDBEES|SILVERBEES|VEDL|ADANIENT|seed_snapshot|neon\.tech', re.I); hits = [f'{p}:{i}:{l.strip()}' for d in ['apps', 'scripts'] for p in pathlib.Path(d).rglob('*') if p.is_file() and not any(x in p.parts for x in ['node_modules', '.venv', '__pycache__', 'dist', 'tests']) and p.suffix in ['.py','.ts','.tsx','.js'] for i,l in enumerate(p.read_text(encoding='utf-8', errors='ignore').splitlines(), 1) if pat.search(l)]; print('\n'.join(hits)); sys.exit(1 if hits else 0)"
+
+  ci-frontend:
+    name: Frontend CI (Lint & Vite Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/dashboard
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: apps/dashboard/package-lock.json
+
+      - name: Install & Build
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+  deploy-backend:
+    name: CD — Azure Container Apps (centralindia)
+    needs: [ci-backend, ci-frontend]
+    if: github.event_name != 'pull_request' && vars.AZURE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      container_app_url: ${{ steps.aca.outputs.url }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Build & Push Image to ACR
+        run: |
+          az acr build \
+            --registry ${{ env.ACR_NAME }} \
+            --image quant-api:${{ github.sha }} \
+            --file apps/api/Dockerfile \
+            .
+
+      - name: Update Azure Container App
+        id: aca
+        run: |
+          az containerapp update \
+            --name ${{ env.ACA_APP_NAME }} \
+            --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
+            --image ${{ env.ACR_NAME }}.azurecr.io/quant-api:${{ github.sha }} \
+            --min-replicas 0 \
+            --max-replicas 1
+          FQDN=$(az containerapp show --name ${{ env.ACA_APP_NAME }} --resource-group ${{ env.AZURE_RESOURCE_GROUP }} --query properties.configuration.ingress.fqdn -o tsv)
+          echo "url=https://${FQDN}" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke Test Backend Health
+        run: |
+          curl --fail --show-error --silent --retry 3 --retry-delay 10 \
+            "${{ steps.aca.outputs.url }}/api/portfolio/status"
+
+  deploy-frontend:
+    name: CD — Azure Static Web Apps (Free)
+    needs: [deploy-backend]
+    if: github.event_name != 'pull_request' && vars.AZURE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: apps/dashboard/package-lock.json
+
+      - name: Build Dashboard with Production API URL
+        working-directory: apps/dashboard
+        env:
+          VITE_API_BASE_URL: ${{ needs.deploy-backend.outputs.container_app_url }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Deploy to Azure Static Web Apps
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: "upload"
+          app_location: "apps/dashboard/dist"
+          skip_app_build: true

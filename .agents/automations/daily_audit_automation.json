@@ -1,0 +1,48 @@
+{
+  "name": "daily-post-close-audit",
+  "description": "Local /automation staging dry-run for the 4:05 PM IST Mon-Fri post-close quantitative audit.",
+  "schedule": {
+    "cron": "5 16 * * 1-5",
+    "timezone": "Asia/Kolkata",
+    "env": {
+      "CRON_TZ": "Asia/Kolkata"
+    }
+  },
+  "entrypoint": {
+    "command": "python",
+    "args": ["-m", "scripts.run_scheduled_audit"]
+  },
+  "agent_permissions": {
+    "allow_mcp_tools": [
+      "market_data_mcp:get_eod_ohlcv",
+      "market_data_mcp:compute_technicals",
+      "market_data_mcp:scan_setups",
+      "market_data_mcp:discover_nse_opportunities",
+      "market_data_mcp:get_market_regime",
+      "market_data_mcp:sync_exchange_holidays",
+      "filings_news_mcp:get_quarterly_fundamentals",
+      "filings_news_mcp:get_governance_and_surveillance",
+      "filings_news_mcp:fetch_corporate_actions",
+      "filings_news_mcp:screen_fundamentals",
+      "risk_math_mcp:evaluate_risk_gates",
+      "risk_math_mcp:run_monte_carlo",
+      "risk_math_mcp:calculate_indian_charges",
+      "risk_math_mcp:compute_position_size",
+      "ledger_mcp:get_portfolio_snapshot",
+      "ledger_mcp:get_active_gtts",
+      "ledger_mcp:get_recent_trades",
+      "ledger_mcp:get_cash_and_tax_state",
+      "ledger_mcp:get_strategy_rules",
+      "ledger_mcp:get_watchlist",
+      "ledger_mcp:execute_paper_order",
+      "ledger_mcp:settle_queued_paper_orders",
+      "ledger_mcp:record_daily_run_artifacts",
+      "ledger_mcp:get_exchange_holidays",
+      "ledger_mcp:upsert_exchange_holidays"
+    ],
+    "deny_mcp_tools": [
+      "ledger_mcp:commit_execution_batch"
+    ],
+    "require_hitl_for_live_mutations": true
+  }
+}
