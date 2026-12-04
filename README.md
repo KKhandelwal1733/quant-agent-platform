@@ -64,5 +64,15 @@ For unattended local dry-run staging (`CRON_TZ=Asia/Kolkata 5 16 * * 1-5`) with 
 
 Deploy updates using [deploy_azure.ps1](file:///d:/quant-agent-platform/.agents/skills/deploy-azure/scripts/deploy_azure.ps1) (Windows) or [deploy_azure.sh](file:///d:/quant-agent-platform/.agents/skills/deploy-azure/scripts/deploy_azure.sh) (Linux/macOS).
 
+### GitHub Actions Azure authentication
+
+The CI/CD workflow uses GitHub Actions OIDC via `azure/login@v2`; it does not use a client secret. The Entra application identified by the `AZURE_CLIENT_ID` repository variable must have a federated credential configured with:
+
+- Issuer: `https://token.actions.githubusercontent.com`
+- Subject: `repo:KKhandelwal1733@140591791/quant-agent-platform@1467891358:ref:refs/heads/master`
+- Audience: `api://AzureADTokenExchange`
+
+The subject must match the claim emitted by GitHub exactly. A missing or mismatched federated credential causes Azure login to fail with `AADSTS70025`, after the image has already been pushed to ACR. Also configure the `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` repository variables and grant the Entra application the Azure roles required by the deployment before setting `AZURE_DEPLOY_ENABLED` to `true`.
+
 > [!IMPORTANT]
 > **Azure for Students Credit Guardrail**: Configure an **Azure Cost Management Budget Alert** (e.g., \$5 / \$10 threshold) in the Azure Portal on your **Azure for Students** subscription (`8322ac59-3765-4c8c-909e-37e8014bd16b`) and monitor your remaining student credit balance regularly. `ca-quant-api` is configured with `min-replicas=0` and `max-replicas=1` so idle hours incur zero compute cost.
